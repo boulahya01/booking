@@ -49,7 +49,7 @@ async function fixture(page: Page, admin = false) {
     if (key === 'pitches') return json(url.searchParams.has('id') ? facility : [facility])
     if (['get_next_booking','list_my_bookings','list_my_matches','announcement_dismissals','list_identity_verification_queue','admin_list_support_threads','list_my_support_threads'].includes(key)) return json([])
     if (key === 'announcements') return json([{ id:'announcement-fixture', title_en:'Evening football',title_ar:'كرة القدم المسائية',body_en:'The football pitch is open this evening.',body_ar:'ملعب كرة القدم متاح هذا المساء.',published_at:now,expires_at:null,is_active:true,created_at:now }])
-    if (key === 'get_pitch_availability') return json([
+    if (['get_pitch_availability', 'get_pitch_availability_local'].includes(key)) return json([
       { ...booking, is_available:false },
       { ...booking, booking_id:null, match_id:null, match_open:false, is_available:true, starts_at:ends, ends_at:new Date(Date.now()+4*3600_000).toISOString() }
     ])
@@ -295,7 +295,7 @@ test('My activity includes joined matches even without an owned booking', async 
 test('slot restrictions appear once and blocked slots use a neutral later action', async ({ page }) => {
   const f = await fixture(page)
   await page.route('**/rpc/list_my_bookings', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify([f.booking]) }))
-  await page.route('**/rpc/get_pitch_availability', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify([0, 1, 2].map(offset => ({
+  await page.route('**/rpc/get_pitch_availability_local', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify([0, 1, 2].map(offset => ({
     ...f.booking, booking_id: null, match_id: null, match_open: false, is_available: true,
     starts_at: new Date(Date.now() + (4 + offset) * 3600_000).toISOString(),
     ends_at: new Date(Date.now() + (5 + offset) * 3600_000).toISOString()

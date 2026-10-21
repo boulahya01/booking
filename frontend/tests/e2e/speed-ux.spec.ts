@@ -16,6 +16,73 @@ function gate() {
   return { promise, release }
 }
 
+for (const outdatedTimezone of [false, true]) {
+  test(`midnight slot and opening slot use facility wall times (outdated timezone: ${outdatedTimezone})`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-10-21T20:04:00Z'))
+    if (outdatedTimezone) {
+      await page.addInitScript(() => {
+        // Reproduce a device that incorrectly treats Casablanca as UTC.
+        Intl.DateTimeFormat = new Proxy(Intl.DateTimeFormat, {
+          construct(target, args) {
+            if (args[1]?.timeZone === 'Africa/Casablanca') args[1] = { ...args[1], timeZone: 'UTC' }
+            return Reflect.construct(target, args)
+          }
+        })
+      })
+    }
+    const f = await fixture(page)
+    f.state.availability = [
+      { ...f.available, starts_at: '2026-10-21T21:00:00Z', ends_at: '2026-10-21T22:00:00Z', local_starts_at: '2026-10-21T22:00:00', local_ends_at: '2026-10-21T23:00:00' },
+      { ...f.available, starts_at: '2026-10-21T22:00:00Z', ends_at: '2026-10-21T23:00:00Z', local_starts_at: '2026-10-21T23:00:00', local_ends_at: '2026-10-22T00:00:00' },
+      { ...f.available, starts_at: '2026-10-22T07:00:00Z', ends_at: '2026-10-22T08:00:00Z', local_starts_at: '2026-10-22T08:00:00', local_ends_at: '2026-10-22T09:00:00' }
+    ]
+    await page.route('**/rest/v1/pitches?*', async route => {
+      const facility = { id: pitchId, name: 'Student football pitch', location: 'Student sports centre', capacity: 12, sport_type: 'football', open_time: '08:00:00', close_time: '00:00:00', timezone: 'Africa/Casablanca', booking_frequency_enabled: false, booking_frequency_days: 1, booking_window_hours: 24, is_active: true }
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify(new URL(route.request().url()).searchParams.has('id') ? facility : [facility]) })
+    })
+    await f.login()
+    await page.goto(`/pitch/${pitchId}`)
+    await expect(page.getByText('08:00–00:00 (next day)', { exact: true })).toBeVisible()
+    const midnight = page.getByRole('article', { name: '23:00 – 00:00', exact: true })
+    await expect(midnight).toBeVisible()
+    await expect(page.getByRole('article', { name: '08:00 – 09:00', exact: true })).toBeVisible()
+    await expect(page.getByRole('article', { name: '07:00 – 08:00', exact: true })).toHaveCount(0)
+    await expect(midnight.locator('time').first()).toHaveAttribute('datetime', '2026-10-21T22:00:00Z')
+    await page.evaluate(() => document.fonts.ready)
+    await page.screenshot({ path: test.info().outputPath(`midnight-slots-${outdatedTimezone ? 'stale' : 'current'}.png`), fullPage: true })
+    await midnight.getByRole('button', { name: 'Book', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Confirm booking', exact: true })
+    await expect(dialog).toBeVisible()
+    await expect(dialog).toContainText('23:00')
+    await expect(dialog).toContainText('00:00')
+    // Only opening the confirmation; no live or fictional booking is submitted.
+    expect(f.state.bookingRequests).toBe(0)
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    f.healthy()
+  })
+}
+
+test('availability falls back only while the local-time RPC is missing', async ({ page }) => {
+  const f = await fixture(page)
+  await page.route('**/rpc/get_pitch_availability_local', route => route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ code: 'PGRST202', message: 'Function not found in schema cache' }) }))
+  await f.login()
+  await page.goto(`/pitch/${pitchId}`)
+  await expect(page.locator('.slot-card')).toHaveCount(1)
+  expect(f.state.availabilityReads).toBe(1)
+  f.healthy()
+})
+
+test('availability authorization failures do not fall back to another RPC', async ({ page }) => {
+  const f = await fixture(page)
+  await page.route('**/rpc/get_pitch_availability_local', route => route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: '42501', message: 'account_not_approved' }) }))
+  await f.login()
+  await page.goto(`/pitch/${pitchId}`)
+  await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeVisible()
+  await expect(page.locator('.slot-card')).toHaveCount(0)
+  expect(f.state.availabilityReads).toBe(0)
+  f.healthy()
+})
+
 async function fixture(page: Page) {
   const now = new Date().toISOString()
   const user = { id: uid, aud: 'authenticated', role: 'authenticated', email: 'student@example.com', email_confirmed_at: now, app_metadata: { provider: 'email' }, user_metadata: {} }
@@ -41,7 +108,7 @@ async function fixture(page: Page) {
     if (key === 'list_my_bookings') return json(state.bookings)
     if (key === 'list_my_matches') return json(state.matches)
     if (key === 'get_next_booking') return json(state.bookings.filter(item => item.booking_status !== 'cancelled' && Date.parse(item.ends_at) > Date.now()).slice(0, 1))
-    if (key === 'get_pitch_availability') { state.availabilityReads++; return json(state.availability) }
+    if (['get_pitch_availability', 'get_pitch_availability_local'].includes(key)) { state.availabilityReads++; return json(state.availability) }
     if (key === 'get_booking_details') return json([booking])
     if (['list_booking_roster', 'list_open_matches', 'announcements', 'announcement_dismissals', 'list_my_support_threads'].includes(key)) return json([])
     if (key === 'create_booking') { state.bookingRequests++; return json({ id: bookingId, pitch_id: pitchId, starts_at: starts, ends_at: ends, status: 'scheduled' }) }
@@ -228,7 +295,7 @@ test('booking waits for authoritative confirmation, prevents double submit, and 
     await bookingGate.promise
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: bookingId, pitch_id: pitchId, starts_at: starts, ends_at: ends, status: 'scheduled' }) })
   })
-  await page.route('**/rpc/get_pitch_availability', async route => {
+  await page.route('**/rpc/get_pitch_availability_local', async route => {
     if (submitted) await refreshGate.promise
     await route.fallback()
   })

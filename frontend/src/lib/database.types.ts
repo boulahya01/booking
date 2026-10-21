@@ -1004,6 +1004,10 @@ export type Database = {
           starts_at: string
         }[]
       }
+      get_pitch_availability_local: {
+        Args: { p_pitch_id: string }
+        Returns: Json[]
+      }
       get_pitch_availability:
         | {
             Args: { p_pitch_id: string }

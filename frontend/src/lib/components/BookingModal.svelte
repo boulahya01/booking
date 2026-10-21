@@ -10,6 +10,7 @@
   import Modal from './Modal.svelte'
   import Button from './Button.svelte'
   import ActionLink from './ActionLink.svelte'
+  import { facilityDisplayDate, formatFacilityTime } from '$lib/facilityTime'
 
   export let slotData: AvailabilitySlot & { pitch_name?: string; booking_blocked?: boolean; booking_block_label?: string }
   export let onClose: () => void
@@ -30,15 +31,15 @@
   $: blocked = Boolean(slot.booking_blocked) || blockedByServer || !$hasFullAccess
 
   function formatDate(value: string) {
+    const { date, timeZone } = facilityDisplayDate(value, slot.timezone, slot.datetime_start_local)
     return new Intl.DateTimeFormat($locale || 'en', {
-      timeZone: slot.timezone || 'Africa/Casablanca', weekday: 'long', month: 'short', day: 'numeric'
-    }).format(new Date(value))
+      timeZone, weekday: 'long', month: 'short', day: 'numeric'
+    }).format(date)
   }
 
   function formatTime(value: string) {
-    return new Intl.DateTimeFormat($locale || 'en', {
-      timeZone: slot.timezone || 'Africa/Casablanca', hour: '2-digit', minute: '2-digit', hour12: false
-    }).format(new Date(value))
+    const local = value === slot.datetime_start ? slot.datetime_start_local : slot.datetime_end_local
+    return formatFacilityTime(value, slot.timezone, $locale || 'en', local)
   }
 
   async function confirmBooking() {

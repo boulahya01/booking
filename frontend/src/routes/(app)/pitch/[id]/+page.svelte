@@ -19,6 +19,7 @@
     type AvailabilitySlot, type CreatedBooking, type MyBooking
   } from '$lib/bookingApi'
   import { bookingFailureMessage } from '$lib/ux/bookingFailure'
+  import { facilityDisplayDate } from '$lib/facilityTime'
 
   let pitch: FacilityDetails | null = null
   let slots: any[] = []
@@ -60,7 +61,7 @@
       )[0]
     : null
   $: grouped = decoratedVisibleSlots.reduce<Record<string, any[]>>((acc, slot) => {
-    const key = facilityDateKey(slot.datetime_start, pitch?.timezone)
+    const key = facilityDateKey(slot.datetime_start, slot.timezone, slot.datetime_start_local)
     ;(acc[key] ??= []).push(slot)
     return acc
   }, {})
@@ -268,13 +269,14 @@
 
   function onBookingUnavailable() { void fetchSlots(true); void fetchPolicy(true) }
 
-  function facilityDateKey(value: string, timezone = pitch?.timezone): string {
+  function facilityDateKey(value: string, timezone = pitch?.timezone, localValue?: string): string {
+    const { date, timeZone } = facilityDisplayDate(value, timezone || 'Africa/Casablanca', localValue)
     const parts = new Intl.DateTimeFormat('en', {
-      timeZone: timezone || 'Africa/Casablanca',
+      timeZone,
       year: 'numeric',
       month: '2-digit',
       day: '2-digit'
-    }).formatToParts(new Date(value))
+    }).formatToParts(date)
 
     return `${parts.find((p) => p.type === 'year')?.value || ''}-${parts.find((p) => p.type === 'month')?.value || ''}-${parts.find((p) => p.type === 'day')?.value || ''}`
   }

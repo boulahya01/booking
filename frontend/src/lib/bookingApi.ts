@@ -38,6 +38,8 @@ export type AvailabilitySlot = {
   pitch_id: string
   datetime_start: string
   datetime_end: string
+  datetime_start_local?: string
+  datetime_end_local?: string
   timezone: string
   is_available: boolean
   booked_by_me: boolean
@@ -227,7 +229,14 @@ export function invalidateBookingData(bookingId?: string, pitchId?: string): voi
 
 export async function getPitchAvailability(pitchId: string, force = false): Promise<AvailabilitySlot[]> {
   return cachedRequest(`availability:${pitchId}`, AVAILABILITY_TTL, async () => {
-    const { data, error } = await supabase.rpc('get_pitch_availability', { p_pitch_id: pitchId }).abortSignal(AbortSignal.timeout(10_000))
+    let { data, error } = await supabase.rpc('get_pitch_availability_local', { p_pitch_id: pitchId }).abortSignal(AbortSignal.timeout(10_000))
+    // Allow the frontend and additive migration to roll out independently.
+    // Only a missing RPC falls back; authorization/network errors stay errors.
+    if (error?.code === 'PGRST202') {
+      const legacy = await supabase.rpc('get_pitch_availability', { p_pitch_id: pitchId }).abortSignal(AbortSignal.timeout(10_000))
+      data = legacy.data
+      error = legacy.error
+    }
     if (error) throwApiError(error)
     if (!Array.isArray(data)) return []
 
@@ -237,6 +246,8 @@ export async function getPitchAvailability(pitchId: string, force = false): Prom
       pitch_id: pitchId,
       datetime_start: row.starts_at,
       datetime_end: row.ends_at,
+      datetime_start_local: row.local_starts_at || undefined,
+      datetime_end_local: row.local_ends_at || undefined,
       timezone: row.timezone || 'Africa/Casablanca',
       is_available: Boolean(row.is_available),
       booked_by_me: Boolean(row.booked_by_me),

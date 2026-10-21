@@ -4,6 +4,7 @@
   import Icon from './Icon.svelte'
   import { hasFullAccess } from '$lib/stores/auth'
   import { _, locale } from 'svelte-i18n'
+  import { formatFacilityTime } from '$lib/facilityTime'
 
   export let slotData: any
   export let onBook: (s: any) => void
@@ -22,22 +23,17 @@
   )
   $: placesLeft = Math.max(0, Number(slot.capacity || 1) - usedSpots)
 
-  function formatTime(value: string) {
-    return new Intl.DateTimeFormat($locale || 'en', {
-      timeZone: slot.timezone || 'Africa/Casablanca',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false
-    }).format(new Date(value))
+  function formatTime(value: string, localValue?: string) {
+    return formatFacilityTime(value, slot.timezone, $locale || 'en', localValue)
   }
 </script>
 
-<article class="slot-card" class:slot-card--mine={mine} class:slot-card--joined={joined} aria-label={`${formatTime(slot.datetime_start)} – ${formatTime(slot.datetime_end)}`}>
+<article class="slot-card" class:slot-card--mine={mine} class:slot-card--joined={joined} aria-label={`${formatTime(slot.datetime_start, slot.datetime_start_local)} – ${formatTime(slot.datetime_end, slot.datetime_end_local)}`}>
   <div class="slot-top">
     <div class="slot-time" dir="ltr">
-      <time datetime={slot.datetime_start}>{formatTime(slot.datetime_start)}</time>
+      <time datetime={slot.datetime_start}>{formatTime(slot.datetime_start, slot.datetime_start_local)}</time>
       <span aria-hidden="true">–</span>
-      <time class="slot-end" datetime={slot.datetime_end}>{formatTime(slot.datetime_end)}</time>
+      <time class="slot-end" datetime={slot.datetime_end}>{formatTime(slot.datetime_end, slot.datetime_end_local)}</time>
     </div>
     {#if !available}
     <span class="slot-status" class:slot-status--open={mine || joined || (open && placesLeft > 0)}>

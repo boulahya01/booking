@@ -6,6 +6,12 @@ This directory is the canonical database/authorization source for UNEEM V2. The 
 
 Apply the original layers below, then every numbered file from 025 through 063 in ascending order. The timestamped equivalents are in `../migrations/`.
 
+Layer 065 adds server-calculated local display times through an authenticated,
+read-only wrapper. It is independent of Community layer 064. See
+[`availability-local-times.md`](../../docs/availability-local-times.md) for its
+deployment order, isolated validation scope and rollback. Layer 065 was applied
+to production on 2026-10-21 after isolated validation and deployment approval.
+
 Layer 063 was validated in isolated PostgreSQL and applied to production on
 2026-10-11. It blocks organizer cancellation
 when self-joined participants remain, using the booking lock already shared with
