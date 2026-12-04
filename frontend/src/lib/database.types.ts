@@ -1004,6 +1004,18 @@ export type Database = {
           starts_at: string
         }[]
       }
+      get_current_booking_details: {
+        Args: { p_booking_id: string }
+        Returns: Json[]
+      }
+      list_my_match_activity: {
+        Args: Record<PropertyKey, never>
+        Returns: Json[]
+      }
+      booking_availability: {
+        Args: { p_pitch_id: string }
+        Returns: Json
+      }
       get_pitch_availability_local: {
         Args: { p_pitch_id: string }
         Returns: Json[]

@@ -59,7 +59,7 @@
   $: ar = ($locale || 'en').startsWith('ar')
   $: isOwner = Boolean(details?.booked_by_me)
   $: isOpen = Boolean(details?.match_open)
-  $: started = Boolean(details?.starts_at && new Date(details.starts_at).getTime() <= Date.now())
+  $: started = details?.has_started !== false
   $: usedSpots = details
     ? Math.min(details.capacity, 1 + details.reserved_spots + details.joined_count)
     : 0
@@ -133,8 +133,15 @@
   }
 
   onMount(() => {
-    void load()
+    void load(false, true)
+    const refresh = () => { if (!document.hidden) void load(true, true) }
+    const timer = setInterval(refresh, 60_000)
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('online', refresh)
     return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('online', refresh)
       if (searchTimer) clearTimeout(searchTimer)
       searchSequence += 1
     }

@@ -12,7 +12,8 @@
   import ActionLink from './ActionLink.svelte'
   import { facilityDisplayDate, formatFacilityTime } from '$lib/facilityTime'
 
-  export let slotData: AvailabilitySlot & { pitch_name?: string; booking_blocked?: boolean; booking_block_label?: string }
+  export let slotData: AvailabilitySlot & { pitch_name?: string }
+  export let eligibilityIsCurrent: () => boolean
   export let onClose: () => void
   export let onBooked: (booking: CreatedBooking) => void | Promise<void> = () => {}
   export let onUnavailable: () => void | Promise<void> = () => {}
@@ -28,7 +29,7 @@
   function current() { return !disposed && get(authState).user?.id === operationUser }
   $: slot = slotData
   $: ar = ($locale || 'en').startsWith('ar')
-  $: blocked = Boolean(slot.booking_blocked) || blockedByServer || !$hasFullAccess
+  $: blocked = slot.can_book !== true || blockedByServer || !$hasFullAccess
 
   function formatDate(value: string) {
     const { date, timeZone } = facilityDisplayDate(value, slot.timezone, slot.datetime_start_local)
@@ -43,7 +44,11 @@
   }
 
   async function confirmBooking() {
-    if (loading || !slot.is_available || blocked || !$hasFullAccess) return
+    if (loading || !$hasFullAccess) return
+    if (!uncertain && (!slot.is_available || blocked || !eligibilityIsCurrent())) {
+      void onUnavailable()
+      return
+    }
     loading = true
     error = null
     try {
@@ -58,8 +63,8 @@
         await reconcile()
         return
       }
-      if (code === 'active_booking_exists' || code === 'booking_frequency_limited' || code === 'account_not_approved' || code === 'slot_unavailable') blockedByServer = true
-      if (code === 'slot_unavailable') void Promise.resolve(onUnavailable()).catch(() => undefined)
+      if (code === 'active_booking_exists' || code === 'booking_frequency_limited' || code === 'account_not_approved' || ['slot_unavailable', 'slot_in_past', 'outside_booking_window', 'invalid_slot'].includes(code)) blockedByServer = true
+      if (blockedByServer) void Promise.resolve(onUnavailable()).catch(() => undefined)
       error = bookingFailureMessage(code, $locale)
     } finally { loading = false }
   }
@@ -86,7 +91,7 @@
         const booking = rows.find(item => item.pitch_id === slot.pitch_id && Date.parse(item.starts_at) === Date.parse(slot.datetime_start) && item.status === 'scheduled')
         if (booking) recover({ id: booking.id, pitch_id: booking.pitch_id, starts_at: booking.starts_at, ends_at: booking.ends_at, status: 'scheduled' })
       }),
-      getPitchAvailability(slot.pitch_id, true).then(rows => {
+      getPitchAvailability(slot.pitch_id).then(({ slots: rows }) => {
         const fresh = rows.find(item => Date.parse(item.datetime_start) === Date.parse(slot.datetime_start))
         if (fresh?.booked_by_me && fresh.booking_id && !fresh.is_available) recover({ id: fresh.booking_id, pitch_id: fresh.pitch_id, starts_at: fresh.datetime_start, ends_at: fresh.datetime_end, status: 'scheduled' })
         return fresh
@@ -115,16 +120,15 @@
   </div>
   {#if !$hasFullAccess}
     <p class="booking-notice" role="status">{ar ? 'أكد هويتك الطلابية قبل الحجز.' : 'Verify your student ID before booking.'}</p>
-  {:else if slot.booking_block_label && blocked}
-    <p class="booking-notice" role="status">{slot.booking_block_label}</p>
+
   {/if}
   {#if error}<p class="booking-error" role="alert">{error}</p>{/if}
   <svelte:fragment slot="footer">
     {#if !$hasFullAccess}
       <ActionLink href="/verification" variant="primary" size="lg" fullWidth>{ar ? 'تحقق من هويتك' : 'Verify student ID'}</ActionLink>
     {:else}
-      <Button on:click={confirmBooking} disabled={!slot.is_available || blocked} {loading} loadingLabel={uncertain ? (ar ? 'جارٍ التحقق…' : 'Checking booking…') : (ar ? 'جارٍ الحجز…' : 'Booking…')} size="lg" fullWidth>
-        {#if blocked || !slot.is_available}{ar ? 'غير متاح' : 'Unavailable'}{:else if uncertain}{ar ? 'تحقق من الحجز' : 'Check booking'}{:else}{$_('pitch.confirm_booking')}{/if}
+      <Button on:click={confirmBooking} disabled={!uncertain && (!slot.is_available || blocked)} {loading} loadingLabel={uncertain ? (ar ? 'جارٍ التحقق…' : 'Checking booking…') : (ar ? 'جارٍ الحجز…' : 'Booking…')} size="lg" fullWidth>
+        {#if uncertain}{ar ? 'تحقق من الحجز' : 'Check booking'}{:else if blocked || !slot.is_available}{ar ? 'غير متاح' : 'Unavailable'}{:else}{$_('pitch.confirm_booking')}{/if}
       </Button>
     {/if}
   </svelte:fragment>

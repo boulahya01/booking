@@ -1,3 +1,4 @@
+import { snapshot } from './availability-fixture'
 import { test, expect, type Page } from '@playwright/test'
 
 test('dismissed update stays available in Account with one update action', async ({ page }) => {
@@ -47,14 +48,14 @@ async function fixture(page: Page, admin = false) {
     if (['get_my_session_context', 'get_my_account_state'].includes(key)) return json([account])
     if (key === 'profiles') return json(account)
     if (key === 'pitches') return json(url.searchParams.has('id') ? facility : [facility])
-    if (['get_next_booking','list_my_bookings','list_my_matches','announcement_dismissals','list_identity_verification_queue','admin_list_support_threads','list_my_support_threads'].includes(key)) return json([])
+    if (['get_next_booking','list_my_bookings','list_my_match_activity','announcement_dismissals','list_identity_verification_queue','admin_list_support_threads','list_my_support_threads'].includes(key)) return json([])
     if (key === 'announcements') return json([{ id:'announcement-fixture', title_en:'Evening football',title_ar:'كرة القدم المسائية',body_en:'The football pitch is open this evening.',body_ar:'ملعب كرة القدم متاح هذا المساء.',published_at:now,expires_at:null,is_active:true,created_at:now }])
-    if (['get_pitch_availability', 'get_pitch_availability_local'].includes(key)) return json([
+    if (key === 'booking_availability') return json(snapshot([
       { ...booking, is_available:false },
       { ...booking, booking_id:null, match_id:null, match_open:false, is_available:true, starts_at:ends, ends_at:new Date(Date.now()+4*3600_000).toISOString() }
-    ])
+    ], facility.booking_frequency_enabled ? 'booking_frequency_limited' : null))
     if (key === 'list_open_matches') return json([{ ...booking, organizer_id:uid, organizer_name:booking.booker_name, organizer_username:booking.booker_username, organized_by_me:false, joined_by_me:false }])
-    if (key === 'get_booking_details') return json([booking])
+    if (key === 'get_current_booking_details') return json([{ ...booking, has_started: false }])
     if (key === 'list_booking_roster') return json([{ entry_id:uid, user_id:uid,display_name:booking.booker_name,username:booking.booker_username,member_role:'organizer',source:'account',joined_at:now }])
     if (key === 'create_booking') return json({ code:'P0001', message:'slot_unavailable' },400)
     if (key === 'admin_list_users') return json([{ ...account, total_count:1 }])
@@ -278,7 +279,7 @@ test('simple match list leads to details and shows join before the roster', asyn
 
 test('My activity includes joined matches even without an owned booking', async ({ page }) => {
   const f = await fixture(page)
-  await page.route('**/rpc/list_my_matches', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify([{ ...f.booking, member_role: 'player', visibility: 'open', organizer_name: 'Test Organizer' }]) }))
+  await page.route('**/rpc/list_my_match_activity', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify([{ ...f.booking, member_role: 'player', visibility: 'open', organizer_name: 'Test Organizer' }]) }))
   await f.login()
   await page.goto('/bookings')
   const joined = page.locator('.next-activity')
@@ -292,31 +293,24 @@ test('My activity includes joined matches even without an owned booking', async 
   expect(f.unhandled).toEqual([])
 })
 
-test('slot restrictions appear once and blocked slots use a neutral later action', async ({ page }) => {
+test('slot restrictions appear once and blocked slots have no booking action', async ({ page }) => {
   const f = await fixture(page)
   await page.route('**/rpc/list_my_bookings', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify([f.booking]) }))
-  await page.route('**/rpc/get_pitch_availability_local', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify([0, 1, 2].map(offset => ({
+  await page.route('**/rpc/booking_availability', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify(snapshot([0, 1, 2].map(offset => ({
     ...f.booking, booking_id: null, match_id: null, match_open: false, is_available: true,
     starts_at: new Date(Date.now() + (4 + offset) * 3600_000).toISOString(),
     ends_at: new Date(Date.now() + (5 + offset) * 3600_000).toISOString()
-  }))) }))
+  })), 'active_booking_exists')) }))
   await f.login()
   await page.goto(`/pitch/${f.pitchId}`)
   const policy = page.locator('#booking-policy')
   await expect(policy).toHaveCount(1)
-  await expect(policy).toContainText('You can book again from')
   await expect(policy).toContainText('You already have an upcoming or current booking.')
   await expect(policy.getByRole('link', { name: 'You can still join an open match' })).toHaveAttribute('href', '/matches')
-  await expect(policy).toContainText(/\d{2}:\d{2}/)
-  await expect(page.getByText('You can book again from', { exact: false })).toHaveCount(1)
   await expect(page.getByText('Available', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Book', exact: true })).toHaveCount(0)
   const later = page.getByRole('button', { name: 'Book later', exact: true })
-  await expect(later).toHaveCount(3)
-  for (const button of await later.all()) {
-    await expect(button).toBeDisabled()
-    await expect(button).toHaveAttribute('aria-describedby', 'booking-policy')
-  }
+  await expect(later).toHaveCount(0)
   expect((await policy.boundingBox())!.y).toBeLessThan((await page.locator('article').first().boundingBox())!.y)
   await fits(page)
   await page.evaluate(() => window.scrollTo(0, 0))
@@ -325,7 +319,7 @@ test('slot restrictions appear once and blocked slots use a neutral later action
   await switchLanguage(page, 'ar')
   await page.goto(`/pitch/${f.pitchId}`)
   await expect(page.locator('#booking-policy')).toHaveCount(1)
-  await expect(page.getByRole('button', { name: 'احجز لاحقاً', exact: true })).toHaveCount(3)
+  await expect(page.getByRole('button', { name: 'احجز لاحقاً', exact: true })).toHaveCount(0)
   await fits(page)
   expect(f.errors).toEqual([])
   expect(f.unhandled).toEqual([])
@@ -354,9 +348,7 @@ test('booking frequency restricts creating a booking but still allows joining an
   await page.goto(`/pitch/${f.pitchId}`)
   const policy = page.locator('#booking-policy')
   await expect(policy).toContainText('This facility allows one booking every 7 days.')
-  await expect(policy).toContainText('Choose a slot starting after')
-  await expect(policy).toContainText('Slots appear 24 hours before they start.')
-  await expect(page.getByRole('button', { name: 'Book later', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Book later', exact: true })).toHaveCount(0)
   await fits(page)
   await page.evaluate(() => window.scrollTo(0, 0))
   await page.screenshot({ path: test.info().outputPath('frequency-and-join.png'), fullPage: true })

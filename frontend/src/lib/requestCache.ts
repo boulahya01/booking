@@ -13,7 +13,7 @@ let generation = 0
 export function peekCachedValue<T>(key: string): T | undefined {
   if (!browser) return undefined
   const entry = values.get(key)
-  return entry && entry.expiresAt > Date.now() ? entry.value as T : undefined
+  return entry && entry.expiresAt > performance.now() ? entry.value as T : undefined
 }
 
 export async function cachedRequest<T>(
@@ -26,7 +26,7 @@ export async function cachedRequest<T>(
   // Browser caches are cleared again whenever the authenticated identity changes.
   if (!browser) return loader()
 
-  const now = Date.now()
+  const now = performance.now()
   const cached = values.get(key) as CacheEntry<T> | undefined
 
   if (!force && cached && cached.expiresAt > now) {
@@ -41,7 +41,7 @@ export async function cachedRequest<T>(
   const requestGeneration = generation
   const pending = loader().then((value) => {
     if (requestGeneration === generation && inflight.get(key) === pending) {
-      values.set(key, { value, expiresAt: Date.now() + ttlMs })
+      values.set(key, { value, expiresAt: performance.now() + ttlMs })
     }
     return value
   }).finally(() => {
@@ -54,7 +54,7 @@ export async function cachedRequest<T>(
 
 export function setCachedValue<T>(key: string, value: T, ttlMs: number): void {
   if (!browser) return
-  values.set(key, { value, expiresAt: Date.now() + ttlMs })
+  values.set(key, { value, expiresAt: performance.now() + ttlMs })
 }
 
 export function invalidateRequestCache(prefix?: string): void {

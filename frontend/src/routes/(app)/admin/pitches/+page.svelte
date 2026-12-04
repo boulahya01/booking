@@ -29,7 +29,7 @@
   type FacilityForm = Omit<AdminFacilityInput, 'sport_type'> & { sport_type: string }
   const defaults: FacilityForm = {
     name: '', location: '', sport_type: '', capacity: 10, timezone: 'Africa/Casablanca',
-    open_time: '08:00', close_time: '22:00', slot_duration_minutes: 60, booking_window_hours: 24,
+    open_time: '08:00', close_time: '22:00', slot_duration_minutes: 60, booking_window_hours: 22,
     booking_frequency_enabled: false, booking_frequency_days: 7, cancellation_cutoff_minutes: 60,
     is_active: true, sort_order: 0
   }
@@ -46,13 +46,13 @@
     eyebrow:'عمليات UNEEM', title:'المرافق', subtitle:'الأوقات والسعة وقواعد الحجز.', add:'إضافة مرفق', active:'النشطة', all:'الكل', empty:'لم يتم إعداد أي مرفق بعد.', emptyAction:'إعداد أول مرفق',
     retry:'إعادة المحاولة', edit:'تعديل', archive:'إيقاف المرفق', inactive:'غير نشط', capacity:'السعة', duration:'مدة الحجز', window:'نافذة الحجز', cutoff:'آخر وقت للإلغاء', frequency:'تكرار الحجز', days:'أيام',
     createTitle:'مرفق جديد', editTitle:'إعدادات المرفق', name:'الاسم', location:'الموقع', sport:'الرياضة', open:'الفتح', close:'الإغلاق', sort:'الترتيب', enabled:'نشط للطلاب', save:'حفظ', cancel:'إلغاء', saving:'جارٍ الحفظ…',
-    overnight:'يمكن أن يبقى المرفق مفتوحاً بعد منتصف الليل، مثلاً 08:00 → 01:00.', windowHint:'أقصى مدة ظاهرة للطلبة هي 24 ساعة.',
+    overnight:'يمكن أن يبقى المرفق مفتوحاً بعد منتصف الليل، مثلاً 08:00 → 01:00.', windowHint:'أقصى مدة ظاهرة للطلبة هي 22 ساعة.',
     archiveTitle:'إيقاف هذا المرفق؟', archiveHint:'لن يُحذف التاريخ. سيختفي المرفق من الحجز الجديد ويمكن إعادة تفعيله لاحقاً.', reason:'السبب', keep:'إبقاؤه نشطاً', confirmArchive:'إيقاف المرفق'
   } : {
     eyebrow:'UNEEM operations', title:'Facilities', subtitle:'Hours, capacity and booking rules.', add:'Add facility', active:'Active', all:'All', empty:'No facilities have been configured.', emptyAction:'Set up first facility',
     retry:'Retry', edit:'Edit', archive:'Archive facility', inactive:'Inactive', capacity:'Capacity', duration:'Slot duration', window:'Booking window', cutoff:'Cancellation cutoff', frequency:'Booking frequency', days:'days',
     createTitle:'New facility', editTitle:'Facility settings', name:'Name', location:'Location', sport:'Sport', open:'Opens', close:'Closes', sort:'Display order', enabled:'Available to students', save:'Save facility', cancel:'Cancel', saving:'Saving…',
-    overnight:'Facilities can close after midnight, for example 08:00 → 01:00.', windowHint:'Students can see at most the next 24 hours.',
+    overnight:'Facilities can close after midnight, for example 08:00 → 01:00.', windowHint:'Students can see at most the next 22 hours.',
     archiveTitle:'Archive this facility?', archiveHint:'History is preserved. The facility disappears from new bookings and can be reactivated later.', reason:'Reason', keep:'Keep active', confirmArchive:'Archive facility'
   }
 
@@ -87,7 +87,7 @@
     form = {
       id: facility.id, name: facility.name, location: facility.location, sport_type: facility.sport_type || '', capacity: facility.capacity,
       timezone: facility.timezone || 'Africa/Casablanca', open_time: normalizeTime(facility.open_time), close_time: normalizeTime(facility.close_time),
-      slot_duration_minutes: facility.slot_duration_minutes, booking_window_hours: Math.min(facility.booking_window_hours, 24),
+      slot_duration_minutes: facility.slot_duration_minutes, booking_window_hours: 22,
       booking_frequency_enabled: facility.booking_frequency_enabled, booking_frequency_days: facility.booking_frequency_days,
       cancellation_cutoff_minutes: facility.cancellation_cutoff_minutes, is_active: facility.is_active, sort_order: facility.sort_order
     }
@@ -99,7 +99,7 @@
     if (!form.name.trim() || !form.location.trim()) { uiState.addToast(ar ? 'الاسم والموقع مطلوبان' : 'Name and location are required', 'error'); return }
     saving = true
     try {
-      const saved = await adminSaveFacility({ ...form, booking_window_hours: Math.min(Number(form.booking_window_hours || 24), 24) })
+      const saved = await adminSaveFacility(form)
       const index = facilities.findIndex((f) => f.id === saved.id)
       facilities = index === -1 ? [...facilities, saved] : facilities.map((f) => f.id === saved.id ? saved : f)
       facilities = [...facilities].sort((a,b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name))
@@ -156,7 +156,7 @@
           <dl class="my-5 grid grid-cols-2 gap-x-4 gap-y-4 rounded-2xl bg-surface-level-1 p-4 text-sm">
             <div><dt class="text-xs text-text-muted">{copy.capacity}</dt><dd class="mt-0.5 font-medium text-text">{facility.capacity}</dd></div>
             <div><dt class="text-xs text-text-muted">{copy.duration}</dt><dd class="mt-0.5 font-medium text-text">{facility.slot_duration_minutes} min</dd></div>
-            <div><dt class="text-xs text-text-muted">{copy.window}</dt><dd class="mt-0.5 font-medium text-text">{Math.min(facility.booking_window_hours, 24)}h</dd></div>
+            <div><dt class="text-xs text-text-muted">{copy.window}</dt><dd class="mt-0.5 font-medium text-text">22h</dd></div>
             <div><dt class="text-xs text-text-muted">{copy.cutoff}</dt><dd class="mt-0.5 font-medium text-text">{facility.cancellation_cutoff_minutes} min</dd></div>
           </dl>
           <div class="mt-auto flex flex-wrap items-center justify-between gap-2"><p class="text-xs text-text-muted">{facilityHours(facility)}{facility.booking_frequency_enabled ? ` · ${facility.booking_frequency_days} ${copy.days}` : ''}</p>{#if facility.is_active}<button on:click={() => { archiveTarget = facility; archiveReason = 'maintenance' }} class="min-h-11 rounded-xl px-2 text-sm font-medium text-danger hover:bg-danger-light">{copy.archive}</button>{/if}</div>
@@ -180,7 +180,7 @@
     <label><span class="text-sm font-medium text-text-secondary">{copy.capacity}</span><input bind:value={form.capacity} type="number" inputmode="numeric" min="1" max="200" required disabled={saving} class="uneem-field mt-2" /></label>
     <label><span class="text-sm font-medium text-text-secondary">{copy.sort}</span><input bind:value={form.sort_order} type="number" inputmode="numeric" disabled={saving} class="uneem-field mt-2" /></label>
     <div class="sm:col-span-2"><span class="text-sm font-medium text-text-secondary">{copy.duration}</span><div class="mt-2"><SegmentedControl options={durationOptions} value={String(form.slot_duration_minutes)} ariaLabel={copy.duration} scrollable onChange={(value) => { if (!saving) form.slot_duration_minutes = Number(value) }} /></div></div>
-    <label><span class="text-sm font-medium text-text-secondary">{copy.window} · {ar ? 'ساعة' : 'hours'}</span><input bind:value={form.booking_window_hours} type="number" inputmode="numeric" min="1" max="24" required disabled={saving} class="uneem-field mt-2" /><span class="mt-2 block text-xs leading-5 text-text-muted">{copy.windowHint}</span></label>
+    <label><span class="text-sm font-medium text-text-secondary">{copy.window} · {ar ? 'ساعة' : 'hours'}</span><input value="22" type="number" readonly class="uneem-field mt-2" /><span class="mt-2 block text-xs leading-5 text-text-muted">{copy.windowHint}</span></label>
     <label><span class="text-sm font-medium text-text-secondary">{copy.cutoff} · {ar ? 'دقيقة' : 'min'}</span><input bind:value={form.cancellation_cutoff_minutes} type="number" inputmode="numeric" min="0" max="1440" required disabled={saving} class="uneem-field mt-2" /></label>
     <div class="space-y-4 rounded-2xl bg-surface-level-1 p-4 sm:col-span-2">
       <Toggle checked={form.booking_frequency_enabled} label={copy.frequency} disabled={saving} onToggle={() => form.booking_frequency_enabled = !form.booking_frequency_enabled}/>
