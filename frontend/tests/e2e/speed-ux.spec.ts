@@ -680,3 +680,26 @@ test('a server opening refreshes an empty grid and stale responses cannot reopen
   await expect(page.locator('.slot-card')).toHaveCount(0)
   expect(f.state.bookingRequests).toBe(0)
 })
+
+test('an open confirmation loses eligibility offline and waits for the reconnect response', async ({ page, context }) => {
+  const f = await fixture(page)
+  const dialog = await f.openBooking()
+  const reconnect = gate()
+  let requested = false
+  await page.route('**/rpc/booking_availability', async route => {
+    requested = true
+    await reconnect.promise
+    await route.fulfill({ json: snapshot([f.available], 'active_booking_exists') })
+  })
+  try {
+    await context.setOffline(true)
+    await expect(dialog.getByRole('button', { name: 'Unavailable' })).toBeDisabled()
+    await context.setOffline(false)
+    await expect.poll(() => requested).toBe(true)
+    await expect(dialog.getByRole('button', { name: 'Unavailable' })).toBeDisabled()
+    reconnect.release()
+    await expect(page.locator('#booking-policy')).toContainText('upcoming or current booking')
+    await expect(dialog.getByRole('button', { name: 'Unavailable' })).toBeDisabled()
+    expect(f.state.bookingRequests).toBe(0)
+  } finally { reconnect.release(); await context.setOffline(false) }
+})
