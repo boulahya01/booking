@@ -199,9 +199,7 @@ test('Play separates facilities and open matches while Account groups related de
   await f.login()
   await expect(page.getByRole('region', { name: 'Facilities', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Open matches', exact: true })).toHaveCount(0)
-  await page.getByRole('navigation', { name: 'Play sections', exact: true }).getByRole('link', { name: 'Open matches', exact: true }).click()
-  await expect(page).toHaveURL(/\/matches$/)
-  await expect(page.getByRole('heading', { name: 'No open matches yet', exact: true })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Play sections' })).toHaveCount(0)
   await page.goto('/menu')
   await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible()
   const accountNavigation = page.getByRole('navigation', { name: 'Account sections', exact: true })
@@ -702,4 +700,21 @@ test('an open confirmation loses eligibility offline and waits for the reconnect
     await expect(dialog.getByRole('button', { name: 'Unavailable' })).toBeDisabled()
     expect(f.state.bookingRequests).toBe(0)
   } finally { reconnect.release(); await context.setOffline(false) }
+})
+
+test('publish requested places from a confirmed booking', async ({ page }) => {
+  const f = await fixture(page)
+  const dialog = await f.openBooking()
+  await dialog.getByRole('button', { name: 'Confirm Booking', exact: true }).click()
+  await page.getByRole('button', { name: 'Need more players?' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Players needed' })
+  await sheet.getByRole('button', { name: 'More players' }).click()
+  let body: unknown
+  await page.route('**/rpc/create_open_match', route => {
+    body = route.request().postDataJSON()
+    return route.fulfill({ json: { id: laterId, booking_id: bookingId } })
+  })
+  await sheet.getByRole('button', { name: 'Publish match' }).click()
+  await expect(page).toHaveURL(/\/bookings$/)
+  expect(body).toEqual({ p_booking_id: bookingId, p_reserved_spots: 9 })
 })

@@ -6,10 +6,6 @@ export const primaryNavigation = [
 export function navigationActive(pathname: string, paths: string[]) {
   return paths.some(path => pathname === path || pathname.startsWith(path + '/'))
 }
-export const playNavigation = [
-  { href: '/home', en: 'Facilities', ar: 'المرافق' },
-  { href: '/matches', en: 'Open matches', ar: 'المباريات المفتوحة' }
-]
 export const accountNavigation = [
   { href: '/menu', en: 'Overview', ar: 'نظرة عامة' },
   { href: '/profile', en: 'Profile', ar: 'الملف الشخصي' },

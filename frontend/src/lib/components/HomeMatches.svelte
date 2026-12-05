@@ -18,7 +18,7 @@
   let disposed = false
   let updatedAt = loaded ? performance.now() : 0
   $: ar = $language === 'ar'
-  $: visibleMatches = [...matches]
+  $: visibleMatches = matches.filter(m => standalone || (!m.organized_by_me && !m.joined_by_me && m.spots_left > 0))
     .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))
 
   function matchAction(match: OpenMatch) {
@@ -63,9 +63,10 @@
   }
 </script>
 
+{#if standalone || visibleMatches.length}
 <section class="home-matches" class:standalone aria-labelledby="home-matches-heading">
   <header class="matches-heading">
-    <div>{#if standalone}<h1 id="home-matches-heading" class="uneem-title">{ar ? 'المباريات المفتوحة' : 'Open matches'}</h1>{:else}<h2 id="home-matches-heading">{ar ? 'المباريات المفتوحة' : 'Open matches'}</h2>{/if}<p>{ar ? 'انضم للاعبين في مباراتك القادمة.' : 'Find players for your next game.'}</p></div>
+    <div>{#if standalone}<h1 id="home-matches-heading" class="uneem-title">{ar ? 'المباريات المفتوحة' : 'Open matches'}</h1>{:else}<h2 id="home-matches-heading">{ar ? 'انضم إلى مباراة' : 'Join a match'}</h2>{/if}{#if standalone}<p>{ar ? 'انضم للاعبين في مباراتك القادمة.' : 'Find players for your next game.'}</p>{/if}</div>
     <button type="button" class="uneem-icon-button" disabled={refreshing} aria-busy={refreshing} aria-label={ar ? 'تحديث المباريات' : 'Refresh matches'} on:click={() => void load(true)}><Icon name="refresh-cw" size={18} className={refreshing ? 'animate-spin' : ''} /></button>
   </header>
   {#if error}
@@ -97,6 +98,7 @@
     <div class="matches-empty"><Icon name="users" size={22} /><div><h3>{ar ? 'لا توجد مباريات مفتوحة حالياً' : 'No open matches yet'}</h3><p>{ar ? 'احجز مرفقاً وادعُ لاعبين للانضمام.' : 'Book a facility and invite players to join.'}</p></div></div>
   {/if}
 </section>
+{/if}
 
 <style>
   .home-matches { margin-top: 32px; }

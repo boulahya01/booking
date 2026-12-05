@@ -7,6 +7,26 @@
   import { getFacility, type FacilityDetails } from '$lib/facilityApi'
   import { peekCachedValue } from '$lib/requestCache'
   import { listMyMatches, type MyMatch } from '$lib/matchApi'
+  import Modal from '$lib/components/Modal.svelte'
+  import { createOpenMatch, MatchApiError, matchErrorCopy } from '$lib/matchApi'
+  let invitation: CreatedBooking | null = null
+  let sheet = false
+  let needed = 1
+  let publishing = false
+  let publishError = ''
+  async function publish() {
+    if (!invitation || !pitch || publishing) return
+    publishing = true
+    publishError = ''
+    try {
+      await createOpenMatch(invitation.id, pitch.capacity - 1 - needed)
+      sheet = false
+      invitation = null
+      await goto('/bookings')
+    } catch (e) {
+      publishError = matchErrorCopy(e instanceof MatchApiError ? e.code : 'unknown', $locale)
+    } finally { publishing = false }
+  }
   import SlotCard from '$lib/components/SlotCard.svelte'
   import BookingModal from '$lib/components/BookingModal.svelte'
   import Icon from '$lib/components/Icon.svelte'
@@ -113,6 +133,8 @@
   }
 
   $: if (pitchId && browser && pageKey !== loadedKey) {
+    sheet = false
+    invitation = null
     loadedKey = pageKey
     fetchVersion++
     invalidateSlots()
@@ -159,6 +181,9 @@
   }
 
   function onBookingCompleted(booking: CreatedBooking) {
+    invitation = booking
+    needed = 1
+    publishError = ''
     slots = slots.map(slot => Date.parse(slot.datetime_start) === Date.parse(booking.starts_at)
       ? { ...slot, can_book: false, booking_id: booking.id, booked_by_me: true, is_available: false }
       : { ...slot, can_book: false })
@@ -220,6 +245,18 @@
       </div>
     </header>
 
+    {#if invitation && pitch.capacity > 1}
+      <Button variant="secondary" on:click={() => sheet = true}>{ar ? 'تحتاج إلى لاعبين؟' : 'Need more players?'}</Button>
+      <Modal bind:open={sheet} closeDisabled={publishing} title={ar ? 'عدد اللاعبين المطلوبين' : 'Players needed'}>
+        <div class="flex items-center justify-center gap-6">
+          <button class="uneem-icon-button" disabled={publishing || needed <= 1} aria-label={ar ? 'تقليل العدد' : 'Fewer players'} on:click={() => needed--}>−</button>
+          <output aria-live="polite">{needed}</output>
+          <button class="uneem-icon-button" disabled={publishing || needed >= pitch.capacity - 1} aria-label={ar ? 'زيادة العدد' : 'More players'} on:click={() => needed++}>+</button>
+        </div>
+        {#if publishError}<p role="alert">{publishError}</p>{/if}
+        <svelte:fragment slot="footer"><Button fullWidth loading={publishing} on:click={publish}>{ar ? 'نشر المباراة' : 'Publish match'}</Button></svelte:fragment>
+      </Modal>
+    {/if}
     <section>
       <div class="times-heading">
         <div><h2>{ar ? 'اختر وقتك' : 'Choose your time'}</h2><p>{ar ? 'خلال 22 ساعة القادمة' : 'Next 22 hours'}</p></div>
