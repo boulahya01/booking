@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import HomeMatches from '$lib/components/HomeMatches.svelte'
   import PitchCard from '$lib/components/PitchCard.svelte'
   import SegmentedControl from '$lib/components/SegmentedControl.svelte'
   import Button from '$lib/components/Button.svelte'
@@ -59,6 +60,7 @@
     </div>
   </header>
 
+  <HomeMatches />
   <section id="facilities" aria-labelledby="facilities-heading">
     <div class="facilities-heading">
       <h2 id="facilities-heading">{isArabic ? 'المرافق' : 'Facilities'}</h2>
