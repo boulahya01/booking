@@ -113,7 +113,7 @@ async function fixture(page: Page) {
     if (key === 'booking_availability') { state.availabilityReads++; return json(snapshot(state.availability, state.bookings.length ? 'active_booking_exists' : null)) }
     if (key === 'get_current_booking_details') return json([{ ...booking, has_started: false }])
     if (['list_booking_roster', 'list_open_matches', 'announcements', 'announcement_dismissals', 'list_my_support_threads'].includes(key)) return json([])
-    if (key === 'create_booking') { state.bookingRequests++; return json({ id: bookingId, pitch_id: pitchId, starts_at: starts, ends_at: ends, status: 'scheduled' }) }
+    if (key === 'create_booking') { state.availability = [{ ...booking, is_available: false }]; state.bookingRequests++; return json({ id: bookingId, pitch_id: pitchId, starts_at: starts, ends_at: ends, status: 'scheduled' }) }
     state.unhandled.push(`${route.request().method()} ${key}`)
     return json({ message: `Unhandled fixture ${key}` }, 400)
   })
@@ -219,11 +219,11 @@ test('owned, other, open and full slots remain distinguishable without comparing
   await f.login()
   await page.goto(`/pitch/${pitchId}`)
   await expect(page.getByText('Your booking', { exact: true })).toHaveCount(1)
-  await expect(page.getByRole('button', { name: 'View your booking', exact: true })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Need more players?', exact: true })).toHaveCount(1)
   await expect(page.getByText('Open match', { exact: true })).toHaveCount(1)
   await expect(page.locator('.slot-status').getByText('Full', { exact: true })).toHaveCount(1)
   await expect(page.getByText('Booked', { exact: true })).toHaveCount(1)
-  await expect(page.getByText('You’re playing', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('You’re in', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Book', exact: true })).toHaveCount(0)
   await page.screenshot({ path: test.info().outputPath('ownership-slots-en.png'), fullPage: true })
   f.healthy()
@@ -268,7 +268,7 @@ test('booking guidance appears while the membership read is still pending', asyn
   f.healthy()
 })
 
-test('late membership updates the slot to You’re playing without refetching availability', async ({ page }) => {
+test('late membership updates the slot to You’re in without refetching availability', async ({ page }) => {
   const f = await fixture(page)
   f.state.availability = [{ ...f.booking, booked_by_me: false, match_open: true, match_id: laterId, is_available: false }]
   f.state.matches = [{ ...f.booking, member_role: 'player', visibility: 'open', match_id: laterId }]
@@ -279,7 +279,7 @@ test('late membership updates the slot to You’re playing without refetching av
   await expect(page.getByText('Open match', { exact: true })).toBeVisible()
   expect(f.state.availabilityReads).toBe(1)
   membershipRead.release()
-  await expect(page.getByText('You’re playing', { exact: true })).toBeVisible()
+  await expect(page.getByText('You’re in', { exact: true })).toBeVisible()
   await expect(page.getByText('Open match', { exact: true })).toHaveCount(0)
   expect(f.state.availabilityReads).toBe(1)
   f.healthy()
@@ -313,7 +313,7 @@ test('booking waits for authoritative confirmation, prevents double submit, and 
   f.state.availability = [{ ...f.booking, is_available: false }]
   bookingGate.release()
   await expect(page.getByText('Your booking', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'View your booking', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Need more players?', exact: true })).toBeVisible()
   await expect(dialog).toHaveCount(0)
   refreshGate.release()
   f.healthy()
@@ -712,9 +712,28 @@ test('publish requested places from a confirmed booking', async ({ page }) => {
   let body: unknown
   await page.route('**/rpc/create_open_match', route => {
     body = route.request().postDataJSON()
+    f.state.availability = [{ ...f.booking, is_available: false, match_id: laterId, match_open: true, spots_left: 2 }]
     return route.fulfill({ json: { id: laterId, booking_id: bookingId } })
   })
   await sheet.getByRole('button', { name: 'Publish match' }).click()
-  await expect(page).toHaveURL(/\/bookings$/)
+  await expect(page.getByRole('button', { name: 'Manage match' })).toBeVisible()
   expect(body).toEqual({ p_booking_id: bookingId, p_reserved_spots: 9 })
+})
+
+test('joining from a time card refreshes membership and removes the join action', async ({ page }) => {
+  const f = await fixture(page)
+  f.state.availability = [{ ...f.booking, booked_by_me: false, is_available: false, match_open: true, match_id: laterId, spots_left: 1 }]
+  await page.route('**/rpc/join_open_match', route => {
+    expect(route.request().postDataJSON().p_match_id).toBe(laterId)
+    f.state.matches = [{ ...f.booking, match_id: laterId, member_role: 'player' }]
+    f.state.availability[0].spots_left = 0
+    return route.fulfill({ json: { match_id: laterId } })
+  })
+  await f.login()
+  await page.goto(`/pitch/${pitchId}`)
+  const card = page.locator('.slot-card')
+  await card.getByRole('button', { name: 'Join match' }).click()
+  await expect(card.getByText('You’re in')).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Join match' })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'View match' })).toBeVisible()
 })
