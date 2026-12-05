@@ -5,7 +5,8 @@
   import { page } from '$app/stores'
   import { goto } from '$app/navigation'
   import Modal from '$lib/components/Modal.svelte'
-  import Toggle from '$lib/components/Toggle.svelte'
+  import PublishMatchSheet from '$lib/components/PublishMatchSheet.svelte'
+  let publishSheet = false
   import Button from '$lib/components/Button.svelte'
   import Icon from '$lib/components/Icon.svelte'
   import ShareMatch from '$lib/components/ShareMatch.svelte'
@@ -22,7 +23,6 @@
     type BookingRosterEntry
   } from '$lib/bookingApi'
   import {
-    createOpenMatch,
     setMatchVisibility,
     joinOpenMatch,
     leaveOpenMatch,
@@ -86,7 +86,6 @@
     bookedBy:'محجوز بواسطة',
     open:'مفتوح',
     closed:'مغلق',
-    openToPlayers:'مفتوح للاعبين',
     openSpots:'أماكن متاحة',
     players:'اللاعبون',
     host:'المنظم',
@@ -111,7 +110,6 @@
     bookedBy:'Booked by',
     open:'Open',
     closed:'Closed',
-    openToPlayers:'Open to players',
     openSpots:'Open spots',
     players:'Players',
     host:'Host',
@@ -262,7 +260,7 @@
     }
   }
 
-  async function toggleOpen() {
+  async function closeRecruitment() {
     if (!$hasFullAccess || !details || !isOwner || busy || started || details.capacity < 2) return
     visibilityBlocked = false
     if (isOpen && details.joined_count > 0) {
@@ -272,29 +270,10 @@
     busy = 'visibility'
 
     try {
-      if (!details.match_id) {
-        const match = await createOpenMatch(details.booking_id, 0)
-        details = {
-          ...details,
-          match_id: match.id,
-          match_visibility: 'open',
-          match_open: true,
-          spots_left: Math.max(details.capacity - 1 - details.reserved_spots - details.joined_count, 0)
-        }
-        uiState.addToast(copy.opened, 'success')
-      } else {
-        const nextOpen = !isOpen
-        await setMatchVisibility(details.match_id, nextOpen ? 'open' : 'private')
-        details = {
-          ...details,
-          match_visibility: nextOpen ? 'open' : 'private',
-          match_open: nextOpen,
-          spots_left: nextOpen
-            ? Math.max(details.capacity - 1 - details.reserved_spots - details.joined_count, 0)
-            : 0
-        }
-        uiState.addToast(nextOpen ? copy.opened : copy.closedToast, 'success')
-      }
+      if (!details.match_id || !isOpen) return
+      await setMatchVisibility(details.match_id, 'private')
+      details = { ...details, match_visibility: 'private', match_open: false, spots_left: 0 }
+      uiState.addToast(copy.closedToast, 'success')
       refreshSilently()
     } catch (e) {
       uiState.addToast(
@@ -638,7 +617,14 @@
       <aside class="match-tools">
         {#if $hasFullAccess && isOwner && !started && details.capacity >= 2}
           <section class="visibility-settings">
-            <Toggle checked={isOpen} label={copy.openToPlayers} disabled={busy !== null} onToggle={() => void toggleOpen()} />
+            {#if isOpen}
+              <Button variant="secondary" disabled={busy !== null} on:click={closeRecruitment}>{ar ? 'إغلاق التسجيل' : 'Close recruitment'}</Button>
+            {:else}
+              <Button on:click={() => publishSheet = true}>{ar ? 'تحتاج إلى لاعبين؟' : 'Need more players?'}</Button>
+            {/if}
+            {#if publishSheet}
+              <PublishMatchSheet bookingId={details.booking_id} capacity={details.capacity} onClose={() => publishSheet = false} onPublished={() => { publishSheet = false; refreshSilently() }}/>
+            {/if}
             {#if visibilityBlocked}
               <p class="visibility-error" role="alert">{ar ? 'لا يمكنك إغلاق المباراة بعد انضمام لاعبين. أماكنهم تبقى محفوظة.' : 'You can’t close this match after players have joined. Their spots stay protected.'}</p>
             {/if}
@@ -714,8 +700,6 @@
   .match-tools { padding: 20px; }
   .match-tools:empty { display: none; }
   .visibility-settings .visibility-error { font-size: 12px; line-height: 1.6; color: var(--danger); margin-top: 8px; }
-  .visibility-settings :global(.ui-toggle) { width: 100%; }
-  .visibility-settings :global(.ui-toggle-label) { font-size: 13px; }
   .invite-section { margin-top: 20px; }
   .invite-section:first-child { margin-top: 0; }
   .cancel-section { margin-top: 20px; padding-top: 8px; border-top: 1px solid var(--surface-level-1); }

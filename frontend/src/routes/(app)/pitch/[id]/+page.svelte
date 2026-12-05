@@ -7,25 +7,21 @@
   import { getFacility, type FacilityDetails } from '$lib/facilityApi'
   import { peekCachedValue } from '$lib/requestCache'
   import { listMyMatches, type MyMatch } from '$lib/matchApi'
-  import Modal from '$lib/components/Modal.svelte'
-  import { createOpenMatch, MatchApiError, matchErrorCopy } from '$lib/matchApi'
-  let invitation: CreatedBooking | null = null
-  let sheet = false
-  let needed = 1
-  let publishing = false
-  let publishError = ''
-  async function publish() {
-    if (!invitation || !pitch || publishing) return
-    publishing = true
-    publishError = ''
+  import PublishMatchSheet from '$lib/components/PublishMatchSheet.svelte'
+  import { joinOpenMatch, MatchApiError, matchErrorCopy } from '$lib/matchApi'
+  import { uiState } from '$lib/stores/ui'
+  let invitation: AvailabilitySlot | null = null
+  let joining = ''
+  async function joinSlot(slot: AvailabilitySlot) {
+    if (!$hasFullAccess) { void goto('/verification'); return }
+    if (joining || !slot.match_id) return
+    joining = slot.match_id
     try {
-      await createOpenMatch(invitation.id, pitch.capacity - 1 - needed)
-      sheet = false
-      invitation = null
-      await goto('/bookings')
+      await joinOpenMatch(slot.match_id)
+      await fetchMembership()
     } catch (e) {
-      publishError = matchErrorCopy(e instanceof MatchApiError ? e.code : 'unknown', $locale)
-    } finally { publishing = false }
+      uiState.addToast(matchErrorCopy(e instanceof MatchApiError ? e.code : 'unknown', $locale), 'error')
+    } finally { await fetchSlots(); joining = '' }
   }
   import SlotCard from '$lib/components/SlotCard.svelte'
   import BookingModal from '$lib/components/BookingModal.svelte'
@@ -113,7 +109,7 @@
         const fresh = slots.find(slot => slot.datetime_start === selectedSlot?.datetime_start)
         selectedSlot = { ...selectedSlot, can_book: fresh?.can_book === true }
       }
-      refreshTimer = setTimeout(() => { invalidateSlots(); void fetchSlots() }, remaining)
+      refreshTimer = setTimeout(() => { invalidateSlots(); void fetchSlots(); void fetchMembership() }, Math.min(remaining, 30_000))
     } catch (fetchError) {
       if (request !== availabilityVersion) return
       slots = []
@@ -133,7 +129,6 @@
   }
 
   $: if (pitchId && browser && pageKey !== loadedKey) {
-    sheet = false
     invitation = null
     loadedKey = pageKey
     fetchVersion++
@@ -181,9 +176,6 @@
   }
 
   function onBookingCompleted(booking: CreatedBooking) {
-    invitation = booking
-    needed = 1
-    publishError = ''
     slots = slots.map(slot => Date.parse(slot.datetime_start) === Date.parse(booking.starts_at)
       ? { ...slot, can_book: false, booking_id: booking.id, booked_by_me: true, is_available: false }
       : { ...slot, can_book: false })
@@ -245,18 +237,6 @@
       </div>
     </header>
 
-    {#if invitation && pitch.capacity > 1}
-      <Button variant="secondary" on:click={() => sheet = true}>{ar ? 'تحتاج إلى لاعبين؟' : 'Need more players?'}</Button>
-      <Modal bind:open={sheet} closeDisabled={publishing} title={ar ? 'عدد اللاعبين المطلوبين' : 'Players needed'}>
-        <div class="flex items-center justify-center gap-6">
-          <button class="uneem-icon-button" disabled={publishing || needed <= 1} aria-label={ar ? 'تقليل العدد' : 'Fewer players'} on:click={() => needed--}>−</button>
-          <output aria-live="polite">{needed}</output>
-          <button class="uneem-icon-button" disabled={publishing || needed >= pitch.capacity - 1} aria-label={ar ? 'زيادة العدد' : 'More players'} on:click={() => needed++}>+</button>
-        </div>
-        {#if publishError}<p role="alert">{publishError}</p>{/if}
-        <svelte:fragment slot="footer"><Button fullWidth loading={publishing} on:click={publish}>{ar ? 'نشر المباراة' : 'Publish match'}</Button></svelte:fragment>
-      </Modal>
-    {/if}
     <section>
       <div class="times-heading">
         <div><h2>{ar ? 'اختر وقتك' : 'Choose your time'}</h2><p>{ar ? 'خلال 22 ساعة القادمة' : 'Next 22 hours'}</p></div>
@@ -313,6 +293,9 @@
                 {#each daySlots as slot (`${slot.pitch_id}:${Date.parse(slot.datetime_start)}`)}
                   <SlotCard
                     slotData={{ ...slot, joined_by_me: myMatches.some(m => m.booking_id === slot.booking_id && m.member_role !== 'organizer') }}
+                    onPublish={() => invitation = slot}
+                    onJoin={() => joinSlot(slot)}
+                    joining={joining === slot.match_id}
                     onBook={() => openBooking(slot)}
                     onView={() => viewBooking(slot)}
                   />
@@ -327,6 +310,9 @@
   {/if}
 </main>
 
+{#if invitation?.booking_id}
+  <PublishMatchSheet bookingId={invitation.booking_id} capacity={invitation.capacity} onClose={() => invitation = null} onPublished={() => { invitation = null; void fetchSlots() }} />
+{/if}
 {#if selectedSlot}
   <BookingModal
     slotData={selectedSlot}
