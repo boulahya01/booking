@@ -1,3 +1,4 @@
+import { snapshot } from './availability-fixture'
 import { expect, test, type Page } from '@playwright/test'
 
 // All Auth/REST requests are intercepted. These tests never create live users or bookings.
@@ -62,19 +63,20 @@ for (const outdatedTimezone of [false, true]) {
   })
 }
 
-test('availability falls back only while the local-time RPC is missing', async ({ page }) => {
+test('missing eligibility RPC leaves booking unavailable', async ({ page }) => {
   const f = await fixture(page)
-  await page.route('**/rpc/get_pitch_availability_local', route => route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ code: 'PGRST202', message: 'Function not found in schema cache' }) }))
+  await page.route('**/rpc/booking_availability', route => route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ code: 'PGRST202', message: 'Function not found in schema cache' }) }))
   await f.login()
   await page.goto(`/pitch/${pitchId}`)
-  await expect(page.locator('.slot-card')).toHaveCount(1)
-  expect(f.state.availabilityReads).toBe(1)
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
+  await expect(page.locator('.slot-card')).toHaveCount(0)
+  expect(f.state.availabilityReads).toBe(0)
   f.healthy()
 })
 
 test('availability authorization failures do not fall back to another RPC', async ({ page }) => {
   const f = await fixture(page)
-  await page.route('**/rpc/get_pitch_availability_local', route => route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: '42501', message: 'account_not_approved' }) }))
+  await page.route('**/rpc/booking_availability', route => route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: '42501', message: 'account_not_approved' }) }))
   await f.login()
   await page.goto(`/pitch/${pitchId}`)
   await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeVisible()
@@ -106,10 +108,10 @@ async function fixture(page: Page) {
     if (key === 'profiles') return json(account)
     if (key === 'pitches') return json(url.searchParams.has('id') ? facility : [facility])
     if (key === 'list_my_bookings') return json(state.bookings)
-    if (key === 'list_my_matches') return json(state.matches)
+    if (key === 'list_my_match_activity') return json(state.matches)
     if (key === 'get_next_booking') return json(state.bookings.filter(item => item.booking_status !== 'cancelled' && Date.parse(item.ends_at) > Date.now()).slice(0, 1))
-    if (['get_pitch_availability', 'get_pitch_availability_local'].includes(key)) { state.availabilityReads++; return json(state.availability) }
-    if (key === 'get_booking_details') return json([booking])
+    if (key === 'booking_availability') { state.availabilityReads++; return json(snapshot(state.availability, state.bookings.length ? 'active_booking_exists' : null)) }
+    if (key === 'get_current_booking_details') return json([{ ...booking, has_started: false }])
     if (['list_booking_roster', 'list_open_matches', 'announcements', 'announcement_dismissals', 'list_my_support_threads'].includes(key)) return json([])
     if (key === 'create_booking') { state.bookingRequests++; return json({ id: bookingId, pitch_id: pitchId, starts_at: starts, ends_at: ends, status: 'scheduled' }) }
     state.unhandled.push(`${route.request().method()} ${key}`)
@@ -233,14 +235,14 @@ test('availability and booking confirmation open while personal policy reads are
   const f = await fixture(page)
   const policyRead = gate()
   let pendingReads = 0
-  await page.route(/\/rpc\/list_my_(?:bookings|matches)$/, async route => {
+  await page.route(/\/rpc\/list_my_(?:bookings|match_activity)$/, async route => {
     pendingReads++
     await policyRead.promise
     await route.fallback()
   })
   await f.login()
   await page.goto(`/pitch/${pitchId}`)
-  await expect.poll(() => pendingReads).toBe(2)
+  await expect.poll(() => pendingReads).toBeGreaterThanOrEqual(1)
   await expect(page.getByRole('heading', { name: 'Choose your time', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Book', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Confirm booking', exact: true })
@@ -255,12 +257,12 @@ test('booking guidance appears while the membership read is still pending', asyn
   const f = await fixture(page)
   f.state.bookings = [f.booking]
   const membershipRead = gate()
-  await page.route('**/rpc/list_my_matches', async route => { await membershipRead.promise; await route.fallback() })
+  await page.route('**/rpc/list_my_match_activity', async route => { await membershipRead.promise; await route.fallback() })
   await f.login()
   await page.goto(`/pitch/${pitchId}`)
   try {
-    await expect(page.locator('#booking-policy')).toContainText('You can book again from')
-    await expect(page.getByRole('button', { name: 'Book later', exact: true })).toBeDisabled()
+    await expect(page.locator('#booking-policy')).toContainText('You already have an upcoming')
+    await expect(page.getByRole('button', { name: 'Book later', exact: true })).toHaveCount(0)
     expect(f.state.availabilityReads).toBe(1)
   } finally {
     membershipRead.release()
@@ -273,7 +275,7 @@ test('late membership updates the slot to You’re playing without refetching av
   f.state.availability = [{ ...f.booking, booked_by_me: false, match_open: true, match_id: laterId, is_available: false }]
   f.state.matches = [{ ...f.booking, member_role: 'player', visibility: 'open', match_id: laterId }]
   const membershipRead = gate()
-  await page.route('**/rpc/list_my_matches', async route => { await membershipRead.promise; await route.fallback() })
+  await page.route('**/rpc/list_my_match_activity', async route => { await membershipRead.promise; await route.fallback() })
   await f.login()
   await page.goto(`/pitch/${pitchId}`)
   await expect(page.getByText('Open match', { exact: true })).toBeVisible()
@@ -295,7 +297,7 @@ test('booking waits for authoritative confirmation, prevents double submit, and 
     await bookingGate.promise
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: bookingId, pitch_id: pitchId, starts_at: starts, ends_at: ends, status: 'scheduled' }) })
   })
-  await page.route('**/rpc/get_pitch_availability_local', async route => {
+  await page.route('**/rpc/booking_availability', async route => {
     if (submitted) await refreshGate.promise
     await route.fallback()
   })
@@ -402,7 +404,7 @@ test('activity merges by time, deduplicates hosted bookings, and separates histo
   f.healthy()
 })
 
-for (const delayed of ['list_my_bookings', 'list_my_matches']) {
+for (const delayed of ['list_my_bookings', 'list_my_match_activity']) {
   test(`activity paints available results while ${delayed} is still pending`, async ({ page }) => {
     const f = await fixture(page)
     f.state.bookings = [{ ...f.booking, pitch_name: 'Owned activity' }]
@@ -427,7 +429,7 @@ for (const delayed of ['list_my_bookings', 'list_my_matches']) {
     else f.state.matches = [{ ...f.booking, booking_id: laterId, pitch_name: 'Delayed joined activity', member_role: 'player', visibility: 'open' }]
     const delayedRead = gate()
     let firstFulfilled = false
-    const first = delayed === 'list_my_bookings' ? 'list_my_matches' : 'list_my_bookings'
+    const first = delayed === 'list_my_bookings' ? 'list_my_match_activity' : 'list_my_bookings'
     await page.route(`**/rpc/${delayed}`, async route => { await delayedRead.promise; await route.fallback() })
     await page.route(`**/rpc/${first}`, async route => {
       await route.fulfill({ contentType: 'application/json', body: '[]' })
@@ -616,4 +618,88 @@ test('public language switch updates landing content and legal navigation at nar
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: test.info().outputPath('landing-ar-dark-320.png'), fullPage: true })
   f.healthy()
+})
+
+for (const timezoneId of ['Africa/Casablanca', 'Pacific/Honolulu', 'Pacific/Kiritimati']) {
+  test.describe(`server availability in ${timezoneId}`, () => {
+    test.use({ timezoneId })
+    test('clock shifts leave the same slots and eligibility on screen', async ({ page }) => {
+      const f = await fixture(page)
+      const serverTime = Date.now()
+      const rows = [f.available, {
+        ...f.available, starts_at: atHour(5), ends_at: atHour(6)
+      }]
+      const confirmed = snapshot(rows)
+      confirmed.slots[1].can_book = false
+      confirmed.slots[1].block_reason = 'booking_frequency_limited'
+      let reads = 0
+      await page.route('**/rpc/booking_availability', route => {
+        reads++
+        return route.fulfill({ json: confirmed })
+      })
+      await f.login()
+      await page.goto(`/pitch/${pitchId}`)
+      for (const hours of [0, -1, 1, -2, 2, -24, 24, -96, 96]) {
+        await page.clock.setFixedTime(new Date(serverTime + hours * 3600_000))
+        const previous = reads
+        await page.evaluate(() => window.dispatchEvent(new Event('online')))
+        await expect.poll(() => reads).toBeGreaterThan(previous)
+        await expect(page.locator('.slot-card')).toHaveCount(2)
+        await expect(page.getByRole('button', { name: 'Book', exact: true })).toHaveCount(1)
+        expect(await page.locator('.slot-card time:first-child').evaluateAll(nodes => nodes.map(n => n.getAttribute('datetime')))).toEqual(rows.map(r => r.starts_at))
+        await expect(page.getByText('Book later', { exact: true })).toHaveCount(0)
+      }
+      expect(f.state.bookingRequests).toBe(0)
+    })
+  })
+}
+
+test('a server opening refreshes an empty grid and stale responses cannot reopen a slot', async ({ page }) => {
+  const f = await fixture(page)
+  let reads = 0
+  const delayed = gate()
+  let closed = false
+  await page.route('**/rpc/booking_availability', async route => {
+    reads++
+    if (reads === 1) return route.fulfill({ json: snapshot([], null, 1000) })
+    if (reads === 3) { await delayed.promise; return route.fulfill({ json: snapshot([f.available]) }) }
+    return route.fulfill({ json: snapshot(closed ? [] : [f.available]) })
+  })
+  await f.login()
+  await page.goto(`/pitch/${pitchId}`)
+  const book = page.getByRole('button', { name: 'Book', exact: true })
+  await expect(book).toBeEnabled()
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect.poll(() => reads).toBe(3)
+  await expect(book).toHaveCount(0)
+  closed = true
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect.poll(() => reads).toBe(4)
+  await expect(page.locator('.uneem-empty')).toBeVisible()
+  delayed.release()
+  await expect(page.locator('.slot-card')).toHaveCount(0)
+  expect(f.state.bookingRequests).toBe(0)
+})
+
+test('an open confirmation loses eligibility offline and waits for the reconnect response', async ({ page, context }) => {
+  const f = await fixture(page)
+  const dialog = await f.openBooking()
+  const reconnect = gate()
+  let requested = false
+  await page.route('**/rpc/booking_availability', async route => {
+    requested = true
+    await reconnect.promise
+    await route.fulfill({ json: snapshot([f.available], 'active_booking_exists') })
+  })
+  try {
+    await context.setOffline(true)
+    await expect(dialog.getByRole('button', { name: 'Unavailable' })).toBeDisabled()
+    await context.setOffline(false)
+    await expect.poll(() => requested).toBe(true)
+    await expect(dialog.getByRole('button', { name: 'Unavailable' })).toBeDisabled()
+    reconnect.release()
+    await expect(page.locator('#booking-policy')).toContainText('upcoming or current booking')
+    await expect(dialog.getByRole('button', { name: 'Unavailable' })).toBeDisabled()
+    expect(f.state.bookingRequests).toBe(0)
+  } finally { reconnect.release(); await context.setOffline(false) }
 })

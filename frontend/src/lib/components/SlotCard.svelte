@@ -15,7 +15,6 @@
   $: available = Boolean(slot.is_available)
   $: mine = !available && Boolean(slot.booked_by_me)
   $: joined = !available && !mine && Boolean(slot.joined_by_me)
-  $: blocked = Boolean(slot.booking_blocked)
   $: open = Boolean(slot.match_open)
   $: usedSpots = Math.min(
     Number(slot.capacity || 1),
@@ -54,9 +53,9 @@
   <div class="slot-action">
     {#if available && !$hasFullAccess}
       <ActionLink href="/verification" variant="secondary" size="sm" fullWidth>{ar ? 'تحقق' : 'Verify'}</ActionLink>
-    {:else if available}
-      <Button fullWidth size="sm" variant={blocked ? 'secondary' : 'primary'} disabled={blocked} aria-describedby={blocked ? 'booking-policy' : undefined} on:click={() => onBook(slot)}>{blocked ? (ar ? 'احجز لاحقاً' : 'Book later') : $_('pitch.book')}</Button>
-    {:else}
+    {:else if available && slot.can_book}
+      <Button fullWidth size="sm" variant="primary" on:click={() => onBook(slot)}>{$_('pitch.book')}</Button>
+    {:else if !available}
       <Button fullWidth size="sm" variant="secondary" disabled={!slot.booking_id} on:click={() => onView(slot)}>{mine ? (ar ? 'عرض حجزك' : 'View your booking') : open || joined ? (ar ? 'عرض المباراة' : 'View match') : (ar ? 'عرض الحجز' : 'View booking')}</Button>
     {/if}
   </div>

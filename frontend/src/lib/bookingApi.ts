@@ -41,6 +41,8 @@ export type AvailabilitySlot = {
   datetime_start_local?: string
   datetime_end_local?: string
   timezone: string
+  can_book: boolean
+  block_reason: BookingFailureCode | null
   is_available: boolean
   booked_by_me: boolean
   booker_name: string | null
@@ -84,6 +86,7 @@ export type BookingDetails = {
   sport_type: string | null
   starts_at: string
   ends_at: string
+  has_started: boolean
   booking_status: 'scheduled' | 'cancelled'
   booker_id: string
   booker_name: string
@@ -111,7 +114,6 @@ export type BookingRosterEntry = {
   joined_at: string
 }
 
-const AVAILABILITY_TTL = 15_000
 const DETAILS_TTL = 20_000
 const ROSTER_TTL = 15_000
 const MY_BOOKINGS_TTL = 20_000
@@ -187,6 +189,7 @@ function normalizeBookingDetails(row: any): BookingDetails {
     sport_type: row.sport_type || null,
     starts_at: row.starts_at,
     ends_at: row.ends_at,
+    has_started: row.has_started !== false,
     booking_status: row.booking_status,
     booker_id: row.booker_id,
     booker_name: row.booker_name,
@@ -227,45 +230,43 @@ export function invalidateBookingData(bookingId?: string, pitchId?: string): voi
   invalidateRequestCache('next-booking')
 }
 
-export async function getPitchAvailability(pitchId: string, force = false): Promise<AvailabilitySlot[]> {
-  return cachedRequest(`availability:${pitchId}`, AVAILABILITY_TTL, async () => {
-    let { data, error } = await supabase.rpc('get_pitch_availability_local', { p_pitch_id: pitchId }).abortSignal(AbortSignal.timeout(10_000))
-    // Allow the frontend and additive migration to roll out independently.
-    // Only a missing RPC falls back; authorization/network errors stay errors.
-    if (error?.code === 'PGRST202') {
-      const legacy = await supabase.rpc('get_pitch_availability', { p_pitch_id: pitchId }).abortSignal(AbortSignal.timeout(10_000))
-      data = legacy.data
-      error = legacy.error
-    }
-    if (error) throwApiError(error)
-    if (!Array.isArray(data)) return []
-
-    return data.map((row: any) => ({
-      id: row.booking_id || `${pitchId}:${row.starts_at}`,
-      booking_id: row.booking_id || null,
-      pitch_id: pitchId,
-      datetime_start: row.starts_at,
-      datetime_end: row.ends_at,
-      datetime_start_local: row.local_starts_at || undefined,
-      datetime_end_local: row.local_ends_at || undefined,
-      timezone: row.timezone || 'Africa/Casablanca',
-      is_available: Boolean(row.is_available),
-      booked_by_me: Boolean(row.booked_by_me),
-      booker_name: row.booker_name || null,
-      booker_username: row.booker_username || null,
-      match_id: row.match_id || null,
-      match_open: Boolean(row.match_open),
-      capacity: Number(row.capacity || 1),
-      reserved_spots: Number(row.reserved_spots || 0),
-      joined_count: Number(row.joined_count || 0),
-      spots_left: Number(row.spots_left || 0)
-    }))
-  }, force)
+export async function getPitchAvailability(pitchId: string) {
+  const { data, error } = await supabase.rpc('booking_availability', { p_pitch_id: pitchId })
+    .abortSignal(AbortSignal.timeout(10_000))
+  if (error) throwApiError(error)
+  const snapshot = data as { slots: any[]; server_now: string; refresh_at: string } | null
+  const refreshAfter = Date.parse(snapshot?.refresh_at ?? '') - Date.parse(snapshot?.server_now ?? '')
+  if (!snapshot || !Array.isArray(snapshot.slots) || !Number.isFinite(refreshAfter) || refreshAfter < 0) {
+    throw new BookingApiError('unknown')
+  }
+  const slots: AvailabilitySlot[] = snapshot.slots.map((row: any) => ({
+    id: row.booking_id || `${pitchId}:${row.starts_at}`,
+    booking_id: row.booking_id || null,
+    pitch_id: pitchId,
+    datetime_start: row.starts_at,
+    datetime_end: row.ends_at,
+    datetime_start_local: row.local_starts_at || undefined,
+    datetime_end_local: row.local_ends_at || undefined,
+    timezone: row.timezone || 'Africa/Casablanca',
+    can_book: row.can_book === true && row.is_available === true && row.block_reason == null,
+    block_reason: row.block_reason || null,
+    is_available: Boolean(row.is_available),
+    booked_by_me: Boolean(row.booked_by_me),
+    booker_name: row.booker_name || null,
+    booker_username: row.booker_username || null,
+    match_id: row.match_id || null,
+    match_open: Boolean(row.match_open),
+    capacity: Number(row.capacity || 1),
+    reserved_spots: Number(row.reserved_spots || 0),
+    joined_count: Number(row.joined_count || 0),
+    spots_left: Number(row.spots_left || 0)
+  }))
+  return { slots, refreshAfter }
 }
 
 export async function getBookingDetails(bookingId: string, force = false): Promise<BookingDetails | null> {
   return cachedRequest(`booking-details:${bookingId}`, DETAILS_TTL, async () => {
-    const { data, error } = await supabase.rpc('get_booking_details', { p_booking_id: bookingId })
+    const { data, error } = await supabase.rpc('get_current_booking_details', { p_booking_id: bookingId })
     if (error) throwApiError(error)
     const row = Array.isArray(data) ? data[0] : data
     return row ? normalizeBookingDetails(row) : null

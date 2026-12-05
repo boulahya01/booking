@@ -86,6 +86,7 @@ export type OpenMatch = {
 }
 
 export type MyMatch = {
+  lifecycle_status: 'upcoming' | 'in_progress' | 'completed'
   match_id: string
   booking_id: string
   pitch_name: string
@@ -147,7 +148,7 @@ export async function listOpenMatches(force = false): Promise<OpenMatch[]> {
 
 export async function listMyMatches(force = false): Promise<MyMatch[]> {
   return cachedRequest('my-matches', 15_000, async () => {
-    const { data, error } = await supabase.rpc('list_my_matches').abortSignal(AbortSignal.timeout(10_000))
+    const { data, error } = await supabase.rpc('list_my_match_activity').abortSignal(AbortSignal.timeout(10_000))
     if (error) throwMatchError(error)
     return (Array.isArray(data) ? data : []) as MyMatch[]
   }, force)

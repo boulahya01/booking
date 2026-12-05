@@ -16,21 +16,20 @@
   let loaded = cachedMatches !== undefined
   let error = ''
   let disposed = false
-  let now = Date.now()
-  let updatedAt = loaded ? now : 0
+  let updatedAt = loaded ? performance.now() : 0
   $: ar = $language === 'ar'
-  $: visibleMatches = matches.filter(match => new Date(match.ends_at).getTime() > now)
+  $: visibleMatches = [...matches]
     .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))
 
   function matchAction(match: OpenMatch) {
-    return !match.organized_by_me && !match.joined_by_me && match.spots_left > 0 && Date.parse(match.starts_at) > now
+    return !match.organized_by_me && !match.joined_by_me && match.spots_left > 0
       ? (ar ? 'انضم للمباراة' : 'Join match') : (ar ? 'عرض المباراة' : 'View match')
   }
 
   onMount(() => {
     if (!loaded) void load()
     const refreshVisible = () => {
-      now = Date.now()
+      const now = performance.now()
       if (!document.hidden && navigator.onLine && (!updatedAt || now - updatedAt >= 30_000)) void load(true)
     }
     const timer = window.setInterval(refreshVisible, 30_000)
@@ -46,7 +45,7 @@
     error = ''
     try {
       const next = await listOpenMatches(force)
-      if (!disposed) { matches = next; loaded = true; updatedAt = Date.now(); now = updatedAt }
+      if (!disposed) { matches = next; loaded = true; updatedAt = performance.now() }
     } catch (e) {
       if (!disposed) error = matchErrorCopy(e instanceof MatchApiError ? e.code : 'unknown', $language)
     } finally {

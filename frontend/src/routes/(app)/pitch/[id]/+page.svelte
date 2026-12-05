@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { hasFullAccess } from '$lib/stores/auth'
+  import { authState, hasFullAccess } from '$lib/stores/auth'
   import { onMount } from 'svelte'
   import { browser } from '$app/environment'
   import { goto } from '$app/navigation'
   import { page } from '$app/stores'
   import { getFacility, type FacilityDetails } from '$lib/facilityApi'
-  import { peekCachedValue, setCachedValue, invalidateRequestCache } from '$lib/requestCache'
+  import { peekCachedValue } from '$lib/requestCache'
   import { listMyMatches, type MyMatch } from '$lib/matchApi'
   import SlotCard from '$lib/components/SlotCard.svelte'
   import BookingModal from '$lib/components/BookingModal.svelte'
@@ -14,78 +14,41 @@
   import { _, locale } from 'svelte-i18n'
   import {
     getPitchAvailability,
-    getMyBookings,
     BookingApiError,
-    type AvailabilitySlot, type CreatedBooking, type MyBooking
+    type AvailabilitySlot, type CreatedBooking
   } from '$lib/bookingApi'
   import { bookingFailureMessage } from '$lib/ux/bookingFailure'
-  import { facilityDisplayDate } from '$lib/facilityTime'
 
   let pitch: FacilityDetails | null = null
-  let slots: any[] = []
-  let myBookings: MyBooking[] = []
+  let slots: AvailabilitySlot[] = []
   let myMatches: MyMatch[] = []
-  let loadedPitchId = ''
-  let policyVersion = 0
+  let loadedKey = ''
   let availabilityVersion = 0
   let loading = true
-  let loadingSlots = false
+  let loadingSlots = true
   let error: string | null = null
   let errorSlots: string | null = null
-  let selectedSlot: any = null
-  let showModal = false
-  let currentTime = new Date()
-
+  let selectedSlot: (AvailabilitySlot & { pitch_name?: string }) | null = null
   let fetchVersion = 0
-  let refreshInterval: ReturnType<typeof setInterval> | null = null
-  let cleanupVisibility: (() => void) | null = null
+  let refreshTimer: ReturnType<typeof setTimeout>
+  let expiresAt = 0
 
   $: pitchId = $page.params.id
   $: ar = ($locale || 'en').startsWith('ar')
-  $: visibleSlots = slots.filter((slot) => {
-    const start = new Date(slot.datetime_start).getTime()
-    return start >= currentTime.getTime() - 60_000
-      && start < currentTime.getTime() + 24 * 60 * 60 * 1000
-  })
-  $: activeBooking = myBookings.find(
-    (booking) => ['scheduled', 'in_progress'].includes(booking.status) && new Date(booking.ends_at).getTime() > currentTime.getTime()
-  ) || null
-  $: slotContext = { pitch, myMatches, myBookings, activeBooking, locale: $locale, now: currentTime }
-  $: decoratedVisibleSlots = visibleSlots.map((slot) => decoratedSlot(slot, slotContext))
-  $: policyBlockedSlots = decoratedVisibleSlots.filter(
-    (slot) => slot.is_available && slot.booking_blocked
-  )
-  $: policySummary = policyBlockedSlots.length > 0
-    ? [...policyBlockedSlots].sort(
-        (a, b) => Number(a.booking_eligible_at || 0) - Number(b.booking_eligible_at || 0)
-      )[0]
-    : null
-  $: grouped = decoratedVisibleSlots.reduce<Record<string, any[]>>((acc, slot) => {
-    const key = facilityDateKey(slot.datetime_start, slot.timezone, slot.datetime_start_local)
-    ;(acc[key] ??= []).push(slot)
-    return acc
+  $: pageKey = pitchId + ':' + ($authState.user?.id ?? '')
+  $: policySummary = slots.find(s => s.is_available && ['active_booking_exists', 'booking_frequency_limited'].includes(s.block_reason ?? ''))
+  $: grouped = slots.reduce<Record<string, AvailabilitySlot[]>>((groups, slot) => {
+    const day = slot.datetime_start_local?.slice(0, 10)
+    if (day) (groups[day] ??= []).push(slot)
+    return groups
   }, {})
-  $: slotGroups = Object.keys(grouped)
-    .sort()
-    .map((date) => ({ date, slots: grouped[date] }))
 
-  function startAutoRefresh() {
-    refreshInterval = setInterval(() => {
-      if (!document.hidden && pitchId && !showModal) { void fetchSlots(true); void fetchPolicy(true) }
-    }, 120_000)
-
-    const handleVisibility = () => {
-      if (!document.hidden && pitchId && !showModal) { void fetchSlots(); void fetchPolicy() }
-    }
-    document.addEventListener('visibilitychange', handleVisibility)
-    cleanupVisibility = () => document.removeEventListener('visibilitychange', handleVisibility)
-  }
-
-  function stopAutoRefresh() {
-    if (refreshInterval) clearInterval(refreshInterval)
-    refreshInterval = null
-    cleanupVisibility?.()
-    cleanupVisibility = null
+  function invalidateSlots() {
+    availabilityVersion++
+    clearTimeout(refreshTimer)
+    expiresAt = 0
+    slots = []
+    if (selectedSlot) selectedSlot = { ...selectedSlot, can_book: false }
   }
 
   async function fetchPitch(force = false) {
@@ -104,198 +67,108 @@
     }
   }
 
-  async function fetchSlots(force = false) {
-    const version = fetchVersion
-    const request = ++availabilityVersion
+  async function fetchSlots() {
     if (!pitchId) return
-    loadingSlots = slots.length === 0
+    clearTimeout(refreshTimer)
+    const request = ++availabilityVersion
+    const started = performance.now()
+    expiresAt = 0
+    slots = slots.map(slot => ({ ...slot, can_book: false }))
+    if (selectedSlot) selectedSlot = { ...selectedSlot, can_book: false }
+    loadingSlots = true
     errorSlots = null
     try {
-      const availability = await getPitchAvailability(pitchId, force)
-      if (version !== fetchVersion || request !== availabilityVersion) return
-      slots = availability
+      if (!navigator.onLine) throw new BookingApiError('network')
+      const result = await getPitchAvailability(pitchId)
+      if (request !== availabilityVersion) return
+      expiresAt = started + result.refreshAfter
+      const remaining = expiresAt - performance.now()
+      if (remaining <= 0) {
+        invalidateSlots()
+        refreshTimer = setTimeout(fetchSlots, 50)
+        return
+      }
+      slots = result.slots
+      if (selectedSlot) {
+        const fresh = slots.find(slot => slot.datetime_start === selectedSlot?.datetime_start)
+        selectedSlot = { ...selectedSlot, can_book: fresh?.can_book === true }
+      }
+      refreshTimer = setTimeout(() => { invalidateSlots(); void fetchSlots() }, remaining)
     } catch (fetchError) {
-      if (version !== fetchVersion || request !== availabilityVersion) return
+      if (request !== availabilityVersion) return
+      slots = []
       errorSlots = bookingFailureMessage(fetchError instanceof BookingApiError ? fetchError.code : 'unknown', $locale)
+      if (navigator.onLine && !document.hidden) refreshTimer = setTimeout(fetchSlots, 10_000)
     } finally {
-      if (version === fetchVersion && request === availabilityVersion) loadingSlots = false
+      if (request === availabilityVersion) loadingSlots = false
     }
   }
 
-  async function fetchPolicy(force = false) {
+  async function fetchMembership() {
     const version = fetchVersion
-    const request = ++policyVersion
-    // Each confirmed read can update its guidance without waiting on the other.
-    await Promise.allSettled([
-      getMyBookings(undefined, force).then(bookings => {
-        if (version === fetchVersion && request === policyVersion) myBookings = bookings
-      }),
-      listMyMatches(force).then(matches => {
-        if (version === fetchVersion && request === policyVersion) myMatches = matches
-      })
-    ])
+    try {
+      const matches = await listMyMatches(true)
+      if (version === fetchVersion) myMatches = matches
+    } catch { /* Membership labels are optional. Eligibility comes from PostgreSQL. */ }
   }
 
-  $: if (pitchId && browser && loadedPitchId !== pitchId) {
-    loadedPitchId = pitchId
+  $: if (pitchId && browser && pageKey !== loadedKey) {
+    loadedKey = pageKey
     fetchVersion++
+    invalidateSlots()
+    selectedSlot = null
+    myMatches = []
     error = null
-    errorSlots = null
     pitch = peekCachedValue<FacilityDetails>('facility:' + pitchId) ?? null
-    slots = peekCachedValue<AvailabilitySlot[]>('availability:' + pitchId) ?? []
-    myBookings = peekCachedValue<MyBooking[]>('my-bookings') ?? []
-    myMatches = peekCachedValue<MyMatch[]>('my-matches') ?? []
     loading = !pitch
-    loadingSlots = slots.length === 0
-    void fetchPitch()
-    void fetchSlots()
-    void fetchPolicy()
+    if ($authState.user) {
+      void fetchPitch()
+      void fetchSlots()
+      void fetchMembership()
+    }
   }
 
   onMount(() => {
-    const timer = setInterval(() => {
-      currentTime = new Date()
-    }, 60_000)
-    startAutoRefresh()
-
+    function resume() {
+      invalidateSlots()
+      if (!document.hidden && pitchId) { void fetchSlots(); void fetchMembership() }
+    }
+    function restore(event: PageTransitionEvent) { if (event.persisted) resume() }
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('online', resume)
+    window.addEventListener('offline', resume)
+    window.addEventListener('pageshow', restore)
     return () => {
       fetchVersion++
-      clearInterval(timer)
-      stopAutoRefresh()
+      invalidateSlots()
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('online', resume)
+      window.removeEventListener('offline', resume)
+      window.removeEventListener('pageshow', restore)
     }
   })
 
-  function policyBlock(slot: any, context: typeof slotContext) {
-    const { pitch, myBookings, activeBooking, locale: currentLocale, now } = context
-    if (!slot.is_available) return null
-
-    let eligibleAt = 0
-    let code: 'active_booking_exists' | 'booking_frequency_limited' = 'active_booking_exists'
-
-    if (activeBooking) {
-      eligibleAt = Math.max(eligibleAt, new Date(activeBooking.ends_at).getTime())
-    }
-
-    if (pitch?.booking_frequency_enabled && Number(pitch?.booking_frequency_days || 0) > 0) {
-      const candidate = new Date(slot.datetime_start).getTime()
-      const spacing = Number(pitch.booking_frequency_days) * 24 * 60 * 60 * 1000
-      const conflicts = myBookings.filter((booking) => {
-        if (booking.status !== 'scheduled' || booking.pitch_id !== pitchId) return false
-        const existing = new Date(booking.starts_at).getTime()
-        return existing >= candidate - spacing && existing < candidate + spacing
-      })
-
-      for (const conflict of conflicts) {
-        const nextAllowed = new Date(conflict.starts_at).getTime() + spacing
-        if (nextAllowed > eligibleAt) {
-          eligibleAt = nextAllowed
-          code = 'booking_frequency_limited'
-        }
-      }
-    }
-
-    if (!eligibleAt || eligibleAt <= now.getTime()) return null
-
-    const labelDate = new Date(eligibleAt).toLocaleDateString(currentLocale || 'en', {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-      timeZone: pitch?.timezone || 'Africa/Casablanca'
-    })
-
-    return {
-      code,
-      eligibleAt,
-      label: code === 'booking_frequency_limited'
-        ? (ar ? `اختر موعداً يبدأ بعد ${labelDate}` : `Choose a slot starting after ${labelDate}`)
-        : (ar ? `يمكنك الحجز مرة أخرى ابتداءً من ${labelDate}` : `You can book again from ${labelDate}`)
-    }
-  }
-
-  function decoratedSlot(slot: any, context = slotContext) {
-    const block = policyBlock(slot, context)
-    return {
-      ...slot,
-      joined_by_me: context.myMatches.some(match => match.booking_id === slot.booking_id && match.member_role !== 'organizer'),
-      pitch_name: context.pitch?.name,
-      booking_blocked: Boolean(block),
-      booking_block_code: block?.code || null,
-      booking_block_label: block?.label || null,
-      booking_eligible_at: block?.eligibleAt || null
-    }
-  }
-
-  function openBooking(slot: any) {
+  function openBooking(slot: AvailabilitySlot) {
     if (!$hasFullAccess) { void goto('/verification'); return }
-    const decorated = decoratedSlot(slot)
-    if (decorated.booking_blocked || !decorated.is_available) return
-    selectedSlot = decorated
-    showModal = true
+    if (!navigator.onLine || !expiresAt || performance.now() >= expiresAt) { void fetchSlots(); return }
+    if (slot.can_book && slots.includes(slot)) selectedSlot = { ...slot, pitch_name: pitch?.name }
   }
 
-  function viewBooking(slot: any) {
-    if (!slot.booking_id) return
-    void goto(`/bookings/${slot.booking_id}`)
-  }
-
-  function onModalClose() {
-    showModal = false
-    selectedSlot = null
+  function viewBooking(slot: AvailabilitySlot) {
+    if (slot.booking_id) void goto('/bookings/' + slot.booking_id)
   }
 
   function onBookingCompleted(booking: CreatedBooking) {
-    // Supersede any snapshot reads that started before the confirmed write.
-    availabilityVersion++
-    policyVersion++
     slots = slots.map(slot => Date.parse(slot.datetime_start) === Date.parse(booking.starts_at)
-      ? { ...slot, booking_id: booking.id, datetime_end: booking.ends_at, is_available: false, booked_by_me: true, match_id: null, match_open: false, joined_count: 0, reserved_spots: 0 }
-      : slot)
-    myBookings = [...myBookings.filter(item => item.id !== booking.id), {
-      id: booking.id, pitch_id: booking.pitch_id, starts_at: booking.starts_at, ends_at: booking.ends_at,
-      status: 'scheduled', lifecycle_status: 'upcoming', cancelled_at: null, created_at: new Date().toISOString(),
-      pitches: pitch ? { name: pitch.name, location: pitch.location, capacity: pitch.capacity, timezone: pitch.timezone } : null
-    }]
-    invalidateRequestCache('availability:' + pitchId)
-    invalidateRequestCache('my-bookings')
-    setCachedValue('availability:' + pitchId, slots, 15_000)
-    setCachedValue('my-bookings', myBookings, 20_000)
-    loadingSlots = false
-    // The confirmed slot is usable while the rest of the grid reconciles.
-    void fetchSlots(true)
-    void fetchPolicy(true)
-  }
-
-  function onBookingUnavailable() { void fetchSlots(true); void fetchPolicy(true) }
-
-  function facilityDateKey(value: string, timezone = pitch?.timezone, localValue?: string): string {
-    const { date, timeZone } = facilityDisplayDate(value, timezone || 'Africa/Casablanca', localValue)
-    const parts = new Intl.DateTimeFormat('en', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    }).formatToParts(date)
-
-    return `${parts.find((p) => p.type === 'year')?.value || ''}-${parts.find((p) => p.type === 'month')?.value || ''}-${parts.find((p) => p.type === 'day')?.value || ''}`
-  }
-
-  function displayDate(dateKey: string) {
-    return new Date(`${dateKey}T12:00:00`)
+      ? { ...slot, can_book: false, booking_id: booking.id, booked_by_me: true, is_available: false }
+      : { ...slot, can_book: false })
+    void fetchSlots()
   }
 
   function groupLabel(dateKey: string) {
-    const date = displayDate(dateKey)
-    const today = displayDate(facilityDateKey(currentTime.toISOString()))
-    const diff = Math.round((date.getTime() - today.getTime()) / 86_400_000)
-    const prefix = diff === 0
-      ? (ar ? 'اليوم' : 'Today')
-      : diff === 1
-        ? (ar ? 'غداً' : 'Tomorrow')
-        : date.toLocaleDateString($locale || 'en', { weekday: 'long' })
-    const shortDate = date.toLocaleDateString($locale || 'en', { month: 'short', day: 'numeric' })
-    return `${prefix} · ${shortDate}`
+    return new Intl.DateTimeFormat($locale || 'en', {
+      timeZone: 'UTC', weekday: 'long', month: 'short', day: 'numeric'
+    }).format(Date.parse(dateKey + 'T12:00:00Z'))
   }
 
   function hoursLabel() {
@@ -349,7 +222,7 @@
 
     <section>
       <div class="times-heading">
-        <div><h2>{ar ? 'اختر وقتك' : 'Choose your time'}</h2><p>{ar ? 'خلال 24 ساعة القادمة' : 'Next 24 hours'}</p></div>
+        <div><h2>{ar ? 'اختر وقتك' : 'Choose your time'}</h2><p>{ar ? 'خلال 22 ساعة القادمة' : 'Next 22 hours'}</p></div>
         {#if loadingSlots && slots.length > 0}
           <span class="text-xs font-medium text-text-muted">
             {ar ? 'تحديث…' : 'Refreshing…'}
@@ -366,11 +239,11 @@
       {:else if errorSlots && slots.length === 0}
         <div class="flex flex-col gap-4 rounded-[22px] bg-surface p-5" role="alert">
           <p class="text-sm font-medium text-danger">{errorSlots}</p>
-          <Button on:click={() => fetchSlots(true)} variant="secondary" fullWidth>
+          <Button on:click={() => fetchSlots()} variant="secondary" fullWidth>
             {$_('common.retry')}
           </Button>
         </div>
-      {:else if visibleSlots.length === 0}
+      {:else if slots.length === 0}
         <div class="uneem-empty py-8">
           <p class="font-medium text-text-muted">{$_('pitch.no_slots')}</p>
         </div>
@@ -378,7 +251,7 @@
         {#if errorSlots}
           <div class="mb-3 flex items-center justify-between gap-3 rounded-[14px] bg-danger-light px-3.5 py-3 text-sm font-medium text-danger">
             <span>{errorSlots}</span>
-            <Button on:click={() => fetchSlots(true)} variant="ghost" size="sm">{$_('common.retry')}</Button>
+            <Button on:click={() => fetchSlots()} variant="ghost" size="sm">{$_('common.retry')}</Button>
           </div>
         {/if}
 
@@ -386,27 +259,23 @@
           <div id="booking-policy" class="booking-policy" role="status">
             <Icon name="calendar-days" size={17}/>
             <div class="booking-policy-content">
-              <p class="policy-reason">{policySummary.booking_block_code === 'booking_frequency_limited'
+              <p class="policy-reason">{policySummary.block_reason === 'booking_frequency_limited'
                 ? (ar ? `يسمح هذا المرفق بحجز واحد كل ${pitch.booking_frequency_days} أيام.` : `This facility allows one booking every ${pitch.booking_frequency_days === 1 ? 'day' : `${pitch.booking_frequency_days} days`}.`)
                 : (ar ? 'لديك حجز قادم أو جارٍ بالفعل.' : 'You already have an upcoming or current booking.')}</p>
-              <p class="policy-time">{policySummary.booking_block_label}</p>
-              {#if policySummary.booking_block_code === 'booking_frequency_limited'}
-                <p class="policy-window">{ar ? `تظهر الأوقات قبل بدايتها بـ ${Math.min(24, Number(pitch.booking_window_hours) || 24)} ساعة.` : `Slots appear ${Math.min(24, Number(pitch.booking_window_hours) || 24)} hours before they start.`}</p>
-              {/if}
               <a href="/matches" class="policy-match-link">{ar ? 'يمكنك الانضمام إلى مباراة مفتوحة' : 'You can still join an open match'}<Icon name={ar ? 'arrow-left' : 'arrow-right'} size={15}/></a>
             </div>
           </div>
         {/if}
         <div class="space-y-7">
-          {#each slotGroups as group}
+          {#each Object.entries(grouped) as [day, daySlots]}
             <div>
               <h3 class="mb-3 text-sm font-medium text-text-secondary">
-                {groupLabel(group.date)}
+                {groupLabel(day)}
               </h3>
               <div class="slot-grid">
-                {#each group.slots as slot, i (`${slot.pitch_id}:${Date.parse(slot.datetime_start)}`)}
+                {#each daySlots as slot (`${slot.pitch_id}:${Date.parse(slot.datetime_start)}`)}
                   <SlotCard
-                    slotData={slot}
+                    slotData={{ ...slot, joined_by_me: myMatches.some(m => m.booking_id === slot.booking_id && m.member_role !== 'organizer') }}
                     onBook={() => openBooking(slot)}
                     onView={() => viewBooking(slot)}
                   />
@@ -421,12 +290,13 @@
   {/if}
 </main>
 
-{#if showModal && selectedSlot}
+{#if selectedSlot}
   <BookingModal
     slotData={selectedSlot}
-    onClose={onModalClose}
+    eligibilityIsCurrent={() => navigator.onLine && !document.hidden && performance.now() < expiresAt}
+    onClose={() => selectedSlot = null}
     onBooked={onBookingCompleted}
-    onUnavailable={onBookingUnavailable}
+    onUnavailable={fetchSlots}
   />
 {/if}
 
@@ -445,8 +315,6 @@
   .booking-policy :global(svg) { flex-shrink: 0; margin-top: 2px; }
   .booking-policy-content { min-width: 0; }
   .policy-reason { color: var(--text); font-weight: 500; }
-  .policy-time { margin-top: 6px; font-variant-numeric: tabular-nums; }
-  .policy-window { margin-top: 4px; font-size: 12px; color: var(--text-muted); }
   .policy-match-link { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 4px; font-weight: 500; color: var(--primary); }
   .policy-match-link:hover { text-decoration: underline; }
   .policy-match-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 4px; }

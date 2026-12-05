@@ -17,12 +17,11 @@
   let refreshing = false
   let error = ''
   let disposed = false
-  let now = Date.now()
   $: ar = $language === 'ar'
   $: historyView = $page.url.searchParams.get('view') === 'history'
   $: activities = buildActivities(bookings, matches)
-  $: upcoming = activities.filter(item => !item.cancelled && Date.parse(item.endsAt) > now)
-  $: history = activities.filter(item => item.cancelled || Date.parse(item.endsAt) <= now).reverse()
+  $: upcoming = activities.filter(item => !item.cancelled && item.lifecycle !== 'completed')
+  $: history = activities.filter(item => item.cancelled || item.lifecycle === 'completed').reverse()
   $: rows = historyView ? history : upcoming
   $: next = !historyView ? rows[0] : null
 
@@ -46,14 +45,14 @@
   }
   onMount(() => {
     void load()
-    const update = () => { now = Date.now(); if (!document.hidden) void load() }
+    const update = () => { if (!document.hidden) void load(true) }
     document.addEventListener('visibilitychange', update)
-    const timer = window.setInterval(() => { now = Date.now() }, 60_000)
+    const timer = window.setInterval(update, 60_000)
     return () => { disposed = true; clearInterval(timer); document.removeEventListener('visibilitychange', update) }
   })
   function roleLabel(item: Activity) {
     if (item.cancelled) return ar ? 'ملغى' : 'Cancelled'
-    if (Date.parse(item.endsAt) <= now) return ar ? 'انتهى' : 'Finished'
+    if (item.lifecycle === 'completed') return ar ? 'انتهى' : 'Finished'
     return ({booked: ar ? 'حجزك' : 'Booked', hosting: ar ? 'أنت المنظم' : 'Hosting', joined: ar ? 'أنت مشارك' : 'Joined', reserved: ar ? 'مكانك محجوز' : 'Spot reserved'})[item.role]
   }
   function dateText(item: Activity) {
@@ -80,7 +79,7 @@
   {:else}
     {#if next}
       <a href={'/bookings/' + next.id} class="next-activity">
-        <p class="activity-eyebrow">{Date.parse(next.startsAt) <= now ? (ar ? 'تلعب الآن' : 'Happening now') : (ar ? 'موعدك القادم' : 'Up next')}</p>
+        <p class="activity-eyebrow">{next.lifecycle === 'in_progress' ? (ar ? 'تلعب الآن' : 'Happening now') : (ar ? 'موعدك القادم' : 'Up next')}</p>
         <h2>{next.title}</h2><p>{dateText(next)} · <bdi>{timeText(next)}</bdi></p>
         <div class="activity-bottom"><span class="activity-role">{roleLabel(next)}</span><span class="next-action">{ar ? 'عرض التفاصيل' : 'View details'}<Icon name={ar ? 'arrow-left' : 'arrow-right'} size={17}/></span></div>
       </a>
