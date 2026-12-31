@@ -56,6 +56,7 @@
       <Button fullWidth size="sm" variant="primary" on:click={() => onBook(slot)}>{$_('pitch.book')}</Button>
     {:else if mine && !slot.match_id && slot.capacity > 1 && $hasFullAccess}
       <Button fullWidth size="sm" on:click={onPublish}>{ar ? 'تحتاج إلى لاعبين؟' : 'Need more players?'}</Button>
+      <a class="uneem-text-action" href={`/bookings/${slot.booking_id}`}>{ar ? 'عرض حجزك' : 'View your booking'}</a>
     {:else if mine && slot.match_id}
       <Button fullWidth size="sm" on:click={() => onView(slot)}>{ar ? 'إدارة المباراة' : 'Manage match'}</Button>
     {:else if open && !mine && !joined && placesLeft > 0}

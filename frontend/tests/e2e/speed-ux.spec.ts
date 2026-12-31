@@ -737,3 +737,24 @@ test('joining from a time card refreshes membership and removes the join action'
   await expect(card.getByRole('button', { name: 'Join match' })).toHaveCount(0)
   await expect(card.getByRole('button', { name: 'View match' })).toBeVisible()
 })
+
+test('owner details link preserves the slot card facility date and time across midnight', async ({ page }) => {
+  const f = await fixture(page)
+  const row = { ...f.booking, starts_at: '2027-01-01T23:00:00Z', ends_at: '2027-01-02T00:00:00Z',
+    local_starts_at: '2027-01-02T00:00:00', local_ends_at: '2027-01-02T01:00:00', is_available: false }
+  f.state.availability = [row]
+  await page.route('**/rpc/get_current_booking_details', route => route.fulfill({ json: [{ ...row, has_started: false }] }))
+  await page.addInitScript(() => {
+    Intl.DateTimeFormat = new Proxy(Intl.DateTimeFormat, { construct(target, args) {
+      if (args[1]?.timeZone === 'Africa/Casablanca') args[1] = { ...args[1], timeZone: 'UTC' }
+      return Reflect.construct(target, args)
+    } })
+  })
+  await f.login()
+  await page.goto(`/pitch/${pitchId}`)
+  const slot = page.getByRole('article', { name: '00:00 – 01:00' })
+  await expect(slot.getByRole('button', { name: 'Need more players?' })).toBeVisible()
+  await slot.getByRole('link', { name: 'View your booking' }).click()
+  await expect(page.locator('.schedule-time')).toContainText('00:00 – 01:00')
+  await expect(page.locator('.schedule-date')).toContainText('Saturday')
+})

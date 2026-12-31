@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { facilityDisplayDate, formatFacilityTime } from '$lib/facilityTime'
   import { hasFullAccess } from '$lib/stores/auth'
   import ActionLink from '$lib/components/ActionLink.svelte'
   import { onMount } from 'svelte'
@@ -60,6 +61,7 @@
   $: isOwner = Boolean(details?.booked_by_me)
   $: isOpen = Boolean(details?.match_open)
   $: started = details?.has_started !== false
+  $: displayDate = facilityDisplayDate(details?.starts_at || '', details?.timezone || 'UTC', details?.local_starts_at)
   $: usedSpots = details
     ? Math.min(details.capacity, 1 + details.reserved_spots + details.joined_count)
     : 0
@@ -434,25 +436,6 @@
     }
   }
 
-  function dateText(value: string) {
-    if (!details) return ''
-    return new Date(value).toLocaleDateString(ar ? 'ar-MA' : 'en', {
-      weekday:'long',
-      month:'short',
-      day:'numeric',
-      timeZone: details.timezone
-    })
-  }
-
-  function timeText(value: string) {
-    if (!details) return ''
-    return new Date(value).toLocaleTimeString(ar ? 'ar-MA' : 'en', {
-      hour:'2-digit',
-      minute:'2-digit',
-      hour12:false,
-      timeZone: details.timezone
-    })
-  }
 </script>
 
 <svelte:head>
@@ -491,9 +474,10 @@
         <h2>{details.pitch_name}</h2>
         <span class:status-open={isOpen} class="match-status">{isOpen ? copy.open : copy.closed}</span>
       </div>
+
       <div class="match-schedule">
-        <div class="schedule-date"><span>{ar ? 'التاريخ' : 'Date'}</span><strong>{dateText(details.starts_at)}</strong></div>
-        <div class="schedule-time"><span>{ar ? 'الوقت' : 'Time'}</span><strong dir="ltr">{timeText(details.starts_at)} <span>– {timeText(details.ends_at)}</span></strong></div>
+        <div class="schedule-date"><span>{ar ? 'التاريخ' : 'Date'}</span><strong>{new Intl.DateTimeFormat($locale || 'en', { weekday: 'long', month: 'short', day: 'numeric', timeZone: displayDate.timeZone }).format(displayDate.date)}</strong></div>
+        <div class="schedule-time"><span>{ar ? 'الوقت' : 'Time'}</span><strong dir="ltr">{formatFacilityTime(details.starts_at, details.timezone, $locale || 'en', details.local_starts_at)} <span>– {formatFacilityTime(details.ends_at, details.timezone, $locale || 'en', details.local_ends_at)}</span></strong></div>
       </div>
       <div class="match-meta">
         <p><Icon name="map-pin" size={14}/>{details.location}</p>

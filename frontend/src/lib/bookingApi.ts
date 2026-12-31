@@ -86,6 +86,8 @@ export type BookingDetails = {
   sport_type: string | null
   starts_at: string
   ends_at: string
+  local_starts_at?: string
+  local_ends_at?: string
   has_started: boolean
   booking_status: 'scheduled' | 'cancelled'
   booker_id: string
@@ -189,6 +191,8 @@ function normalizeBookingDetails(row: any): BookingDetails {
     sport_type: row.sport_type || null,
     starts_at: row.starts_at,
     ends_at: row.ends_at,
+    local_starts_at: row.local_starts_at,
+    local_ends_at: row.local_ends_at,
     has_started: row.has_started !== false,
     booking_status: row.booking_status,
     booker_id: row.booker_id,
